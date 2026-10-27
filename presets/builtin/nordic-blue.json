@@ -1,0 +1,14 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "Nordic Blue",
+  "group": "Colour",
+  "order": 41,
+  "params": {
+    "temperature": -45,
+    "saturation": -20,
+    "contrast": 10,
+    "fade": 10,
+    "highlights": -15
+  }
+}

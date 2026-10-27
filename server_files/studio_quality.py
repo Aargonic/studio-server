@@ -1,0 +1,502 @@
+"""
+"Best quality" cluster pipeline (Studio Server, Visuals: Server, Quality: Best).
+
+For every video, on the cluster's GPU, in this order (so each big model is
+loaded once, not once per scene):
+
+  1. Plan     Qwen3.5 reads the whole script and writes a "visual bible"
+              (characters, places, era, palette), then turns each scene's
+              narration into 1-3 cinematic shots (a picture prompt and a
+              camera/motion prompt each) plus a sound-effects prompt.
+  2. Stills   Qwen-Image 2512 draws a still for every shot (16:9).
+  3. Motion   Wan 2.2 image-to-video 14B animates each still (5 s, 720p,
+              full 20 steps - or 4 steps with the Lightning LoRAs if "faster").
+  4. Enhance  SeedVR2 7B restores each clip at 1080p (or 4K), FILM makes it
+              48 fps (1080p only - at 4K the PC smooths it).
+  5. Sound    Stable Audio 3 makes an ambience/effects bed for each scene.
+
+Everything is remembered in results/made_from.json, so a stopped job (time
+limit) or an edited script only redoes what changed.
+Only Python's standard library is used here.
+"""
+import os
+import re
+import json
+import time
+import hashlib
+import zipfile
+
+import studio_server_run as R
+import enhance
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+M = {   # model files (all fetched by download_models.sh)
+    "llm": "qwen3.5_9b_bf16.safetensors",
+    "img_unet": "qwen_image_2512_fp8_e4m3fn.safetensors",
+    "img_clip": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+    "img_vae": "qwen_image_vae.safetensors",
+    "img_lora": "Qwen-Image-2512-Lightning-4steps-V1.0-fp32.safetensors",
+    "i2v_high": "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+    "i2v_low": "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+    "i2v_lora_high": "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+    "i2v_lora_low": "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+    "wan_clip": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+    "wan_vae": "wan_2.1_vae.safetensors",
+    "sfx_ckpt": "stable_audio_3_medium.safetensors",
+    "sfx_clip": "t5gemma_b_b_ul2.safetensors",
+}
+IMG_W, IMG_H = 1664, 928          # Qwen-Image's own 16:9 size
+VID_W, VID_H, VID_FRAMES, VID_FPS = 1280, 720, 81, 16
+
+QWEN_NEG = ("低分辨率，低画质，肢体畸形，手指畸形，画面过饱和，蜡像感，人脸无细节，过度光滑，画面具有AI感。构图混乱。文字模糊，扭曲, "
+            "text, letters, words, writing, caption, subtitles, watermark, logo, signage, numbers")
+WAN_NEG = ("色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，"
+           "残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，"
+           "三条腿，背景人很多，倒着走, text, letters, writing, subtitles, watermark")
+
+BIBLE_SYSTEM = """You are the production designer of a documentary-style video. Read the whole narration script and
+write a short visual bible so every shot of the film looks consistent.
+Return ONLY JSON, no other text, in exactly this shape:
+{"setting": "...", "era": "...", "palette": "...", "lighting": "...",
+ "characters": [{"name": "...", "look": "age, build, face, hair, clothing - concrete and visual"}],
+ "places": [{"name": "...", "look": "concrete visual description"}],
+ "recurring_objects": [{"name": "...", "look": "..."}]}
+Keep every description concrete and visual (what a camera would see). Never include any written words,
+signs, captions or lettering. If the script has no people, use an empty list."""
+
+SHOT_SYSTEM = """You are a film director and prompt writer for AI image and video models.
+You get the film's visual bible, the visual style, the narration of ONE scene (with the scenes around it for
+context) and how many shots this scene needs. Design that many shots that illustrate the narration
+like a high-end documentary: vary the framing (establishing wide, medium, close-up detail), keep characters,
+places and objects exactly as described in the bible, and make the shots flow in order.
+For each shot write:
+- "image": one dense paragraph (60-110 words) describing the still frame: subject, action, composition,
+  camera angle and lens (e.g. 35mm wide, 85mm close-up), lighting, atmosphere, colours, materials, era details,
+  in the given visual style. Describe what is SEEN, not the story. Never ask for text, signs, letters, captions,
+  numbers or logos - describe objects that carry writing as blank or blurred.
+- "motion": one or two sentences for the video model: what moves in the frame and the camera move
+  (slow push-in, gentle pan left, handheld drift, static tripod, slow crane up...). Keep motion natural and subtle.
+Also write "sfx": one sentence describing the ambience / sound effects of this scene (no music, no voices),
+e.g. "Creaking wooden hull and rigging in strong wind, waves slapping the bow, distant gulls".
+Return ONLY JSON, no other text: {"shots": [{"image": "...", "motion": "..."}], "sfx": "..."}"""
+
+
+def _h(*parts) -> str:
+    return hashlib.sha1("|".join(str(p) for p in parts).encode("utf-8")).hexdigest()[:16]
+
+
+def _seed(*parts) -> int:
+    return int(_h(*parts), 16) % (2 ** 48)
+
+
+def _json_from(text: str):
+    """The first JSON object in a model's answer (it may wrap it in ``` or add words)."""
+    if not text:
+        return None
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
+    text = text.replace("```json", "```")
+    if "```" in text:
+        parts = text.split("```")
+        text = max(parts, key=lambda p: p.count("{"))
+    a, b = text.find("{"), text.rfind("}")
+    if a < 0 or b <= a:
+        return None
+    try:
+        return json.loads(text[a:b + 1])
+    except ValueError:
+        # common slip: trailing commas
+        try:
+            return json.loads(re.sub(r",\s*([}\]])", r"\1", text[a:b + 1]))
+        except ValueError:
+            return None
+
+
+# ------------------------------------------------------------------ graphs --
+
+def llm_graph(system: str, prompt: str, seed: int, max_len: int = 1500) -> dict:
+    return {
+        "1": {"class_type": "CLIPLoader", "inputs": {"clip_name": M["llm"], "type": "stable_diffusion",
+                                                     "device": "default"}},
+        "2": {"class_type": "PrimitiveStringMultiline", "inputs": {"value": system}},
+        "3": {"class_type": "TextGenerate",
+              "inputs": {"clip": ["1", 0], "prompt": prompt, "max_length": max_len,
+                         "sampling_mode": "on", "sampling_mode.temperature": 0.6,
+                         "sampling_mode.top_k": 40, "sampling_mode.top_p": 0.9,
+                         "sampling_mode.min_p": 0.05, "sampling_mode.repetition_penalty": 1.05,
+                         "sampling_mode.seed": seed, "thinking": False,
+                         "use_default_template": True, "system_prompt": ["2", 0]}},
+        "4": {"class_type": "PreviewAny", "inputs": {"source": ["3", 0]}},
+    }
+
+
+def image_graph(prompt: str, seed: int, fast: bool, prefix: str) -> dict:
+    g = {
+        "10": {"class_type": "UNETLoader", "inputs": {"unet_name": M["img_unet"], "weight_dtype": "default"}},
+        "13": {"class_type": "CLIPLoader", "inputs": {"clip_name": M["img_clip"], "type": "qwen_image",
+                                                      "device": "default"}},
+        "14": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["13", 0], "text": prompt}},
+        "15": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["13", 0], "text": QWEN_NEG}},
+        "16": {"class_type": "EmptySD3LatentImage", "inputs": {"width": IMG_W, "height": IMG_H, "batch_size": 1}},
+        "18": {"class_type": "VAELoader", "inputs": {"vae_name": M["img_vae"]}},
+        "19": {"class_type": "VAEDecode", "inputs": {"samples": ["17", 0], "vae": ["18", 0]}},
+        "20": {"class_type": "SaveImage", "inputs": {"images": ["19", 0], "filename_prefix": prefix}},
+    }
+    model = ["10", 0]
+    if fast:
+        g["11"] = {"class_type": "LoraLoaderModelOnly",
+                   "inputs": {"model": model, "lora_name": M["img_lora"], "strength_model": 1.0}}
+        model = ["11", 0]
+    g["12"] = {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": model, "shift": 3.1}}
+    g["17"] = {"class_type": "KSampler",
+               "inputs": {"model": ["12", 0], "seed": seed, "steps": 4 if fast else 50,
+                          "cfg": 1.0 if fast else 4.0, "sampler_name": "euler", "scheduler": "simple",
+                          "positive": ["14", 0], "negative": ["15", 0], "latent_image": ["16", 0],
+                          "denoise": 1.0}}
+    return g
+
+
+def i2v_graph(image_name: str, prompt: str, seed: int, fast: bool, prefix: str, save: str = "mp4") -> dict:
+    steps, cfg = (4, 1.0) if fast else (20, 3.5)
+    g = {
+        "30": {"class_type": "LoadImage", "inputs": {"image": image_name}},
+        "31": {"class_type": "UNETLoader", "inputs": {"unet_name": M["i2v_high"], "weight_dtype": "default"}},
+        "32": {"class_type": "UNETLoader", "inputs": {"unet_name": M["i2v_low"], "weight_dtype": "default"}},
+        "37": {"class_type": "CLIPLoader", "inputs": {"clip_name": M["wan_clip"], "type": "wan", "device": "default"}},
+        "38": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["37", 0], "text": prompt}},
+        "39": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["37", 0], "text": WAN_NEG}},
+        "40": {"class_type": "VAELoader", "inputs": {"vae_name": M["wan_vae"]}},
+        "41": {"class_type": "WanImageToVideo",
+               "inputs": {"positive": ["38", 0], "negative": ["39", 0], "vae": ["40", 0],
+                          "width": VID_W, "height": VID_H, "length": VID_FRAMES, "batch_size": 1,
+                          "start_image": ["30", 0]}},
+        "44": {"class_type": "VAEDecode", "inputs": {"samples": ["43", 0], "vae": ["40", 0]}},
+    }
+    hi, lo = ["31", 0], ["32", 0]
+    if fast:
+        g["33"] = {"class_type": "LoraLoaderModelOnly",
+                   "inputs": {"model": hi, "lora_name": M["i2v_lora_high"], "strength_model": 1.0}}
+        g["34"] = {"class_type": "LoraLoaderModelOnly",
+                   "inputs": {"model": lo, "lora_name": M["i2v_lora_low"], "strength_model": 1.0}}
+        hi, lo = ["33", 0], ["34", 0]
+    g["35"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": hi, "shift": 5.0}}
+    g["36"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": lo, "shift": 5.0}}
+    common = {"steps": steps, "cfg": cfg, "sampler_name": "euler", "scheduler": "simple",
+              "positive": ["41", 0], "negative": ["41", 1]}
+    g["42"] = {"class_type": "KSamplerAdvanced",
+               "inputs": dict(common, model=["35", 0], add_noise="enable", noise_seed=seed,
+                              latent_image=["41", 2], start_at_step=0, end_at_step=steps // 2,
+                              return_with_leftover_noise="enable")}
+    g["43"] = {"class_type": "KSamplerAdvanced",
+               "inputs": dict(common, model=["36", 0], add_noise="disable", noise_seed=0,
+                              latent_image=["42", 0], start_at_step=steps // 2, end_at_step=10000,
+                              return_with_leftover_noise="disable")}
+    if save == "webm":
+        g["46"] = {"class_type": "SaveWEBM", "inputs": {"images": ["44", 0], "filename_prefix": prefix,
+                                                         "codec": "vp9", "fps": float(VID_FPS), "crf": 12.0}}
+    else:
+        g["45"] = {"class_type": "CreateVideo", "inputs": {"images": ["44", 0], "fps": float(VID_FPS)}}
+        g["46"] = {"class_type": "SaveVideo",
+                   "inputs": {"video": ["45", 0], "filename_prefix": prefix, "format": "mp4",
+                              "format.codec": "h264", "format.codec.encoding": "re-encode",
+                              "format.codec.encoding.crf": 12.0}}
+    return g
+
+
+def sfx_graph(prompt: str, seconds: float, seed: int, prefix: str) -> dict:
+    return {
+        "50": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": M["sfx_ckpt"]}},
+        "51": {"class_type": "CLIPLoader", "inputs": {"clip_name": M["sfx_clip"], "type": "stable_audio",
+                                                      "device": "default"}},
+        "52": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["51", 0], "text": prompt}},
+        "53": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["51", 0], "text": ""}},
+        "54": {"class_type": "EmptyLatentAudio", "inputs": {"seconds": round(seconds, 1), "batch_size": 1}},
+        "55": {"class_type": "KSampler",
+               "inputs": {"model": ["50", 0], "seed": seed, "steps": 8, "cfg": 1.0, "sampler_name": "lcm",
+                          "scheduler": "simple", "positive": ["52", 0], "negative": ["53", 0],
+                          "latent_image": ["54", 0], "denoise": 1.0}},
+        "56": {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["55", 0], "vae": ["50", 2]}},
+        "57": {"class_type": "SaveAudio", "inputs": {"audio": ["56", 0], "filename_prefix": prefix}},
+    }
+
+
+# --------------------------------------------------------------- the run --
+
+def run(server, settings, results, timeout, log) -> int:
+    t_all = time.time()
+    scenes = settings["scenes"]
+    fast = settings.get("speed") == "fast"
+    style = settings.get("style_text") or ""
+    target = (3840, 2160) if settings.get("resolution") == "4k" else (1920, 1080)
+    want_sfx = bool(settings.get("sfx"))
+    for d in ("plan", "stills", "raw"):
+        os.makedirs(os.path.join(results, d), exist_ok=True)
+    made_path = os.path.join(results, "made_from.json")
+    try:
+        with open(made_path, encoding="utf-8") as f:
+            made = json.load(f)
+    except (OSError, ValueError):
+        made = {}
+
+    def remember(key, value):
+        made[key] = value
+        with open(made_path, "w", encoding="utf-8") as f:
+            json.dump(made, f, indent=1)
+
+    def fresh(key, h, path):
+        return made.get(key) == h and path and os.path.isfile(path)
+
+    def find(folder, stem, exts):
+        for e in exts:
+            p = os.path.join(folder, stem + e)
+            if os.path.isfile(p):
+                return p
+        return None
+
+    total_shots = sum(int(s.get("shots") or 1) for s in scenes)
+    units = len(scenes) + 1 + total_shots * 3 + (len(scenes) if want_sfx else 0)
+    done_units = [0]
+
+    def step(text):
+        done_units[0] += 1
+        log(f"Step {min(done_units[0], units)}/{units}: {text}")
+
+    def doing(text):           # progress line for something that takes a while
+        log(f"Step {min(done_units[0], units)}/{units}: {text}")
+
+    # Every model file this needs, checked before anything starts
+    need = {**llm_graph("", "", 0), **image_graph("", 0, fast, "x"), **i2v_graph("x", "", 0, fast, "x")}
+    if want_sfx:
+        need.update(sfx_graph("", 5, 0, "x"))
+    missing = R.missing_models(server, need)
+    if missing:
+        log("ERROR: this ComfyUI is missing these model files:")
+        for m in missing:
+            log(f"    {m}")
+        log("Run:  bash download_models.sh   (then start this job again)")
+        return 2
+
+    failed = []
+    log(f"Best quality: {len(scenes)} scene(s), {total_shots} shot(s), "
+        f"{'4-step' if fast else 'full 20-step'} Wan 2.2, {target[0]}x{target[1]}"
+        f"{', sound effects' if want_sfx else ''}")
+
+    # 1. Plan ---------------------------------------------------------------
+    script = "\n\n".join(f"[Scene {s['index'] + 1}] {s['text']}" for s in scenes)
+    bible_path = os.path.join(results, "plan", "bible.json")
+    hb = _h(script[:20000], style)
+    bible = None
+    if fresh("bible", hb, bible_path):
+        with open(bible_path, encoding="utf-8") as f:
+            bible = json.load(f)
+    else:
+        out, err = R.run_prompt(server, llm_graph(
+            BIBLE_SYSTEM, f"Visual style of the film: {style or 'cinematic documentary'}\n\nScript:\n{script[:20000]}",
+            _seed("bible", hb)), timeout)
+        bible = _json_from(R.output_text(out) if out else "") or {}
+        if not bible:
+            log(f"Note: the visual bible couldn't be written ({err or 'no JSON'}) - carrying on without it")
+        with open(bible_path, "w", encoding="utf-8") as f:
+            json.dump(bible, f, indent=1, ensure_ascii=False)
+        remember("bible", hb)
+    step("visual bible written")
+
+    plans = {}
+    for k, s in enumerate(scenes):
+        i, n = s["index"], int(s.get("shots") or 1)
+        path = os.path.join(results, "plan", f"scene_{i:03d}.json")
+        prev = scenes[k - 1]["text"] if k > 0 else ""
+        nxt = scenes[k + 1]["text"] if k + 1 < len(scenes) else ""
+        hp = _h(hb, s["text"], prev, nxt, n, style, json.dumps(bible, sort_keys=True))
+        plan = None
+        if fresh(f"plan/{i}", hp, path):
+            with open(path, encoding="utf-8") as f:
+                plan = json.load(f)
+        else:
+            user = (f"Visual bible:\n{json.dumps(bible, ensure_ascii=False)}\n\n"
+                    f"Visual style: {style or 'cinematic documentary, photorealistic'}\n\n"
+                    f"Previous scene: {prev or '(start of film)'}\nTHIS SCENE: {s['text']}\n"
+                    f"Next scene: {nxt or '(end of film)'}\n\nNumber of shots: {n}")
+            for attempt in range(2):
+                out, err = R.run_prompt(server, llm_graph(SHOT_SYSTEM, user, _seed("plan", hp, attempt)), timeout)
+                plan = _json_from(R.output_text(out) if out else "")
+                if plan and isinstance(plan.get("shots"), list) and plan["shots"]:
+                    break
+            if not plan or not plan.get("shots"):
+                log(f"Scene {i}: the prompt writer didn't answer clearly - using the narration as the prompt")
+                plan = {"shots": [{"image": s["text"], "motion": "slow cinematic push-in, subtle natural motion"}],
+                        "sfx": "quiet natural ambience"}
+            shots = [x for x in plan["shots"] if isinstance(x, dict) and x.get("image")][:n] or \
+                [{"image": s["text"], "motion": "slow cinematic push-in"}]
+            while len(shots) < n:
+                shots.append(dict(shots[-1], motion=(shots[-1].get("motion", "") + ", different angle").strip(", ")))
+            plan = {"shots": shots, "sfx": str(plan.get("sfx") or "quiet natural ambience")}
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(plan, f, indent=1, ensure_ascii=False)
+            remember(f"plan/{i}", hp)
+        plans[i] = plan
+        step(f"scene {i + 1} planned ({len(plan['shots'])} shot(s))")
+
+    # 2. Stills --------------------------------------------------------------
+    stills = {}
+    for s in scenes:
+        i = s["index"]
+        for j, shot in enumerate(plans[i]["shots"]):
+            stem = f"scene_{i:03d}_s{j}"
+            prompt = f"{shot['image'].strip()} {('Style: ' + style) if style else ''}".strip()
+            hs = _h(prompt, fast, M["img_unet"])
+            path = find(os.path.join(results, "stills"), stem, (".png", ".jpg", ".webp"))
+            if not fresh(f"still/{stem}", hs, path):
+                doing(f"drawing scene {i + 1} shot {j + 1}")
+                out, err = R.run_prompt(server, image_graph(prompt, _seed("img", hs), fast, f"studio_q/{stem}"), timeout)
+                path = R.fetch_output(server, out, os.path.join(results, "stills", stem), (".png", ".jpg", ".webp")) \
+                    if out else None
+                if not path:
+                    log(f"Scene {i} shot {j + 1}: still FAILED - {err or 'no image saved'}")
+                    failed.append(i)
+                    step(f"scene {i + 1} shot {j + 1} still failed")
+                    continue
+                remember(f"still/{stem}", hs)
+            stills[stem] = (path, hs)
+            step(f"scene {i + 1} shot {j + 1}: still drawn")
+
+    # 3. Motion ----------------------------------------------------------------
+    raws = {}
+    for s in scenes:
+        i = s["index"]
+        for j, shot in enumerate(plans[i]["shots"]):
+            stem = f"scene_{i:03d}_s{j}"
+            if stem not in stills:
+                step(f"scene {i + 1} shot {j + 1}: skipped (no still)")
+                continue
+            still, hs = stills[stem]
+            motion = f"{shot.get('motion', '')} {shot['image'][:400]}".strip()
+            hv = _h(hs, motion, fast, M["i2v_high"])
+            path = find(os.path.join(results, "raw"), stem, R.VIDEO_EXTS)
+            if not fresh(f"raw/{stem}", hv, path):
+                doing(f"animating scene {i + 1} shot {j + 1}")
+                t0 = time.time()
+                try:
+                    name = R.upload(server, still)
+                except Exception as e:  # noqa: BLE001
+                    name, err = None, str(e)
+                path = None
+                if name:
+                    for save in ("mp4", "webm"):
+                        out, err = R.run_prompt(server, i2v_graph(name, motion, _seed("vid", hv), fast,
+                                                                  f"studio_q/{stem}", save), timeout)
+                        if out:
+                            path = R.fetch_output(server, out, os.path.join(results, "raw", stem), R.VIDEO_EXTS)
+                            break
+                        if save == "mp4" and not any(k in (err or "") for k in ("SaveVideo", "CreateVideo", "format")):
+                            break
+                if not path:
+                    log(f"Scene {i} shot {j + 1}: animation FAILED - {err or 'no video saved'}")
+                    failed.append(i)
+                    step(f"scene {i + 1} shot {j + 1} animation failed")
+                    continue
+                remember(f"raw/{stem}", hv)
+                log(f"Scene {i} shot {j + 1}: animated in {time.time() - t0:.0f} s")
+            raws[stem] = (path, hv)
+            step(f"scene {i + 1} shot {j + 1}: animated")
+
+    # 4. Enhance ---------------------------------------------------------------
+    enhance.TARGET = target
+    info = {}
+    for node in enhance.ENHANCE_NODES:
+        try:
+            info.update(R.get_json(f"{server}/object_info/{node}"))
+        except Exception:
+            pass
+    have = enhance.installed_from(info)
+    unets = enhance._options(info, "UNETLoader", "unet_name")
+    big = next((m for m in ("seedvr2_7b_fp16.safetensors", "seedvr2_7b_sharp_fp16.safetensors",
+                            "seedvr2_7b_fp8_e4m3fn.safetensors") if m in unets), None)
+    if big:
+        have["seedvr2"] = big
+    p = enhance.plan_from(have, settings.get("upscale", "best"), bool(settings.get("smooth", True)))
+    if target[0] > 1920:
+        p["film"] = None        # at 4K the frames are too big to triple here; the PC smooths them
+    for n_ in p.get("notes", []):
+        log(f"Note: {n_}")
+    ek = enhance.key_for(p)
+    for stem, (raw, hv) in sorted(raws.items()):
+        final = find(results, stem, R.VIDEO_EXTS)
+        he = _h(hv, ek)
+        if fresh(f"final/{stem}", he, final):
+            step(f"{stem.replace('scene_', 'scene ')}: already enhanced")
+            continue
+        for f_ in os.listdir(results):
+            if f_.startswith(stem + ".") and os.path.isfile(os.path.join(results, f_)):
+                os.remove(os.path.join(results, f_))
+        made_ok = None
+        if p["upscale"] != "off" or p.get("film"):
+            sc, sh = stem[len("scene_"):].split("_s")
+            doing(f"upscaling scene {int(sc) + 1} shot {int(sh) + 1}")
+            t0 = time.time()
+            try:
+                name = R.upload(server, raw)
+                for save in ("mp4", "webm"):
+                    out, err = R.run_prompt(server, enhance.build_graph(name, p, (0, 0), float(VID_FPS), save=save),
+                                            timeout)
+                    if out:
+                        made_ok = R.fetch_output(server, out, os.path.join(results, stem), R.VIDEO_EXTS)
+                        break
+                    if save == "mp4" and not any(k in (err or "") for k in ("SaveVideo", "CreateVideo", "format")):
+                        break
+            except Exception as e:  # noqa: BLE001
+                err = str(e)
+            if made_ok:
+                log(f"{stem}: enhanced in {time.time() - t0:.0f} s")
+            else:
+                log(f"{stem}: enhancing failed ({err}) - keeping the original clip")
+        if not made_ok:
+            import shutil
+            shutil.copy2(raw, os.path.join(results, stem + os.path.splitext(raw)[1]))
+            he = _h(hv, "none")
+        remember(f"final/{stem}", he)
+        step(f"{stem}: enhanced")
+
+    # 5. Sound -----------------------------------------------------------------
+    if want_sfx:
+        for s in scenes:
+            i = s["index"]
+            stem = f"scene_{i:03d}_sfx"
+            secs = min(120.0, max(4.0, float(s.get("seconds") or 8) + 1.5))
+            prompt = f"{str(plans[i].get('sfx', '')).strip().rstrip('.')}. No music, no voices. Length: {int(round(secs))} seconds"
+            hs = _h(prompt, secs, M["sfx_ckpt"])
+            path = find(results, stem, (".flac", ".wav", ".mp3", ".opus"))
+            if not fresh(f"sfx/{stem}", hs, path):
+                out, err = R.run_prompt(server, sfx_graph(prompt, secs, _seed("sfx", hs), f"studio_q/{stem}"), timeout)
+                path = R.fetch_output(server, out, os.path.join(results, stem), (".flac", ".wav", ".mp3", ".opus")) \
+                    if out else None
+                if not path:
+                    log(f"Scene {i}: sound effects failed ({err or 'no audio'}) - the scene just has no effects")
+                    step(f"scene {i + 1} sound skipped")
+                    continue
+                remember(f"sfx/{stem}", hs)
+            step(f"scene {i + 1}: sound effects made")
+
+    # Pack -----------------------------------------------------------------------
+    prompts = {f"scene_{i:03d}": plans[i] for i in plans}
+    with open(os.path.join(results, "plan", "prompts.json"), "w", encoding="utf-8") as f:
+        json.dump({"bible": bible, "scenes": prompts}, f, indent=1, ensure_ascii=False)
+    zpath = os.path.join(HERE, "studio_results.zip")
+    with zipfile.ZipFile(zpath + ".part", "w", zipfile.ZIP_STORED) as z:
+        for f_ in sorted(os.listdir(results)):
+            full = os.path.join(results, f_)
+            if os.path.isfile(full) and re.match(r"scene_\d{3}_(s\d|sfx)\.", f_):
+                z.write(full, f_)
+        for sub in ("stills", "plan"):
+            for f_ in sorted(os.listdir(os.path.join(results, sub))):
+                z.write(os.path.join(results, sub, f_), f"{sub}/{f_}")
+        if os.path.isfile(os.path.join(results, "run_log.txt")):
+            z.write(os.path.join(results, "run_log.txt"), "run_log.txt")
+        z.writestr("studio_job.json", json.dumps({"project": settings.get("project"),
+                                                   "pack_id": settings.get("pack_id"), "mode": "quality",
+                                                   "failed": sorted(set(failed))}))
+    os.replace(zpath + ".part", zpath)
+    log(f"Done in {(time.time() - t_all) / 60:.1f} min. "
+        f"{len(raws)} of {total_shots} shot(s) made{', some failed' if failed else ''}.")
+    log(f"Download this file with WinSCP:  {zpath}")
+    return 0 if not failed else 3

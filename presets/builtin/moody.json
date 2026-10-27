@@ -1,0 +1,14 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "Moody",
+  "group": "Classic",
+  "order": 16,
+  "params": {
+    "exposure": -0.3,
+    "contrast": 25,
+    "saturation": -25,
+    "vignette": -35,
+    "shadows": -10
+  }
+}

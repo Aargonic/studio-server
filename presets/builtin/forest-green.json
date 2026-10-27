@@ -1,0 +1,24 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "Forest Green",
+  "group": "Colour",
+  "order": 42,
+  "params": {
+    "temperature": -5,
+    "contrast": 10,
+    "shadows": 15,
+    "hsl": {
+      "green": {
+        "h": 10,
+        "s": 25,
+        "l": 0
+      },
+      "yellow": {
+        "h": -15,
+        "s": 0,
+        "l": 0
+      }
+    }
+  }
+}

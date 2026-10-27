@@ -1,0 +1,16 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "Cinematic",
+  "group": "Classic",
+  "order": 12,
+  "params": {
+    "contrast": 15,
+    "saturation": -15,
+    "split_shadow_hue": 200,
+    "split_shadow_sat": 25,
+    "split_highlight_hue": 35,
+    "split_highlight_sat": 15,
+    "vignette": -25
+  }
+}

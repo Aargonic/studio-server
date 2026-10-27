@@ -1,0 +1,9 @@
+kokoro>=0.9.4
+soundfile
+faster-whisper
+moviepy>=2.0.0
+numpy
+requests
+Pillow
+rawpy
+pillow-heif

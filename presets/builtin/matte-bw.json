@@ -1,0 +1,23 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "Matte B&W",
+  "group": "Black & white",
+  "order": 50,
+  "params": {
+    "grayscale": true,
+    "fade": 20,
+    "contrast": 10,
+    "grain": 25,
+    "curve": [
+      [
+        0,
+        25
+      ],
+      [
+        255,
+        235
+      ]
+    ]
+  }
+}

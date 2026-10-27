@@ -1,0 +1,16 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "Golden Hour",
+  "group": "Colour",
+  "order": 40,
+  "params": {
+    "temperature": 50,
+    "tint": 10,
+    "highlights": -20,
+    "shadows": 15,
+    "vibrance": 20,
+    "split_highlight_hue": 40,
+    "split_highlight_sat": 25
+  }
+}

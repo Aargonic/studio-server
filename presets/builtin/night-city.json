@@ -1,0 +1,17 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "Night City",
+  "group": "Cinematic",
+  "order": 21,
+  "params": {
+    "temperature": -25,
+    "tint": 15,
+    "contrast": 25,
+    "vibrance": 25,
+    "split_shadow_hue": 230,
+    "split_shadow_sat": 35,
+    "split_highlight_hue": 320,
+    "split_highlight_sat": 15
+  }
+}

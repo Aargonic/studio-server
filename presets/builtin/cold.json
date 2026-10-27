@@ -1,0 +1,11 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "Cold",
+  "group": "Classic",
+  "order": 14,
+  "params": {
+    "temperature": -40,
+    "contrast": 5
+  }
+}

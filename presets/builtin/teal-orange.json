@@ -1,0 +1,27 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "Teal & Orange",
+  "group": "Cinematic",
+  "order": 20,
+  "params": {
+    "contrast": 15,
+    "vibrance": 15,
+    "split_shadow_hue": 190,
+    "split_shadow_sat": 45,
+    "split_highlight_hue": 30,
+    "split_highlight_sat": 35,
+    "hsl": {
+      "orange": {
+        "h": 0,
+        "s": 15,
+        "l": 5
+      },
+      "blue": {
+        "h": -10,
+        "s": 0,
+        "l": 0
+      }
+    }
+  }
+}

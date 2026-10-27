@@ -1,0 +1,14 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "Noir",
+  "group": "Black & white",
+  "order": 51,
+  "params": {
+    "grayscale": true,
+    "contrast": 50,
+    "blacks": -30,
+    "vignette": -50,
+    "clarity": 30
+  }
+}

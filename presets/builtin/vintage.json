@@ -1,0 +1,16 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "Vintage",
+  "group": "Classic",
+  "order": 10,
+  "params": {
+    "saturation": -30,
+    "contrast": -10,
+    "temperature": 35,
+    "fade": 15,
+    "vignette": -30,
+    "split_highlight_hue": 45,
+    "split_highlight_sat": 15
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "Bleach Bypass (LUT)",
+  "group": "LUTs",
+  "order": 60,
+  "lut": "bleach-bypass.cube",
+  "lut_kind": "3d",
+  "params": {}
+}

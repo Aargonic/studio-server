@@ -1,0 +1,13 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "Vibrant",
+  "group": "Classic",
+  "order": 15,
+  "params": {
+    "vibrance": 40,
+    "saturation": 20,
+    "contrast": 15,
+    "sharpness": 30
+  }
+}

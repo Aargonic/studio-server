@@ -1,0 +1,27 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "Film Fade",
+  "group": "Film",
+  "order": 30,
+  "params": {
+    "fade": 30,
+    "contrast": -10,
+    "saturation": -15,
+    "grain": 20,
+    "curve": [
+      [
+        0,
+        30
+      ],
+      [
+        128,
+        125
+      ],
+      [
+        255,
+        240
+      ]
+    ]
+  }
+}

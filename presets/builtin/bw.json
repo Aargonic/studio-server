@@ -1,0 +1,11 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "B&W",
+  "group": "Classic",
+  "order": 11,
+  "params": {
+    "grayscale": true,
+    "contrast": 20
+  }
+}

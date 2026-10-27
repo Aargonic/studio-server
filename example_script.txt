@@ -1,0 +1,9 @@
+Have you ever wondered how AI actually generates a video from just a few words of text?
+
+It starts with a script, broken into scenes. Each scene becomes its own short clip, timed to match the narration.
+
+Next, a text-to-speech model turns the words into a natural-sounding voice, ready to guide the viewer through the story.
+
+Finally, everything gets stitched together: visuals, voice, and captions, synced up into a single finished video.
+
+And that's the whole pipeline, running entirely on your own machine, for free.

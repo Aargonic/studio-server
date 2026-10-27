@@ -1,0 +1,14 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "Pastel",
+  "group": "Film",
+  "order": 32,
+  "params": {
+    "exposure": 0.3,
+    "contrast": -25,
+    "saturation": -30,
+    "fade": 20,
+    "highlights": -30
+  }
+}

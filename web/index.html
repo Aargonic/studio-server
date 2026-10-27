@@ -1,0 +1,751 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Studio · Server</title>
+  <link rel="icon" href="/web/studio.ico">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Josefin+Sans:wght@300;400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+
+<!-- icon set (lucide-style strokes) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/><path d="M19 3v4M17 5h4"/></symbol>
+    <symbol id="i-clapper" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z"/><path d="m6.2 5.3 3.1 3.9M12.4 3.4l3.1 4"/><path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m16 13 5.2 3.5a.5.5 0 0 0 .8-.4V7.9a.5.5 0 0 0-.8-.4L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.7 18-8-14a2 2 0 0 0-3.5 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3"/><path d="M12 9v4M12 17h.01"/></symbol>
+    <symbol id="i-xcircle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></symbol>
+    <symbol id="i-scenes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M7 4v16l13-8z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
+    <symbol id="i-frame" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 15h7M6 11h11"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+  </defs>
+</svg>
+
+<div class="shell">
+  <aside class="sidebar" aria-label="Sections">
+    <div class="logo" title="Studio"><span><svg><use href="#i-logo"/></svg></span></div>
+    <button class="nav-btn active" data-tab="generate" aria-label="Video Generator">
+      <svg><use href="#i-clapper"/></svg>Generate<i class="busy-dot" id="nav-busy-generate" hidden></i>
+    </button>
+    <button class="nav-btn" data-tab="photo" aria-label="Photo Editor">
+      <svg><use href="#i-image"/></svg>Photos
+    </button>
+    <button class="nav-btn" data-tab="video" aria-label="Video Editor">
+      <svg><use href="#i-video"/></svg>Videos<i class="busy-dot" id="nav-busy-video" hidden></i>
+    </button>
+    <button class="nav-btn" data-tab="thumb" aria-label="Thumbnails">
+      <svg><use href="#i-frame"/></svg>Thumbnails
+    </button>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <div>
+        <h1 id="page-title">Video Generator</h1>
+        <p class="sub" id="page-sub">Turn a script into a narrated video</p>
+      </div>
+      <div class="top-right">
+        <div class="comfy-wrap">
+          <button class="pill" id="comfy-pill" type="button" aria-haspopup="dialog" aria-expanded="false" title="ComfyUI makes the AI visuals"><i class="dot" id="comfy-dot"></i><span id="comfy-text">Checking ComfyUI…</span></button>
+          <div class="comfy-pop" id="comfy-pop" hidden role="dialog" aria-label="ComfyUI">
+            <div class="cp-head"><i class="dot" id="cp-dot"></i><strong id="cp-state"></strong></div>
+            <p class="cp-detail" id="cp-detail"></p>
+            <pre class="cp-error" id="cp-error" hidden></pre>
+            <div class="btn-row" style="margin-top:12px">
+              <button class="btn primary" id="cp-start">Start ComfyUI</button>
+              <button class="btn ghost" id="cp-stop" hidden>Stop ComfyUI</button>
+            </div>
+            <label class="field full" style="margin-top:16px"><span>ComfyUI folder</span>
+              <input class="input" id="cp-folder" placeholder="C:\Users\you\Documents\ComfyUI_windows_portable" spellcheck="false">
+              <span class="hint">The folder with run_nvidia_gpu.bat in it. Studio finds it by itself if it's next to ai_video_pipeline, in Documents, Desktop or Downloads.</span></label>
+            <label class="toggle"><span class="tl">Start ComfyUI when Studio opens</span><input type="checkbox" id="cp-auto"><span class="sw"></span></label>
+            <label class="toggle"><span class="tl">Stop it when Studio closes<small>Only if Studio started it.</small></span><input type="checkbox" id="cp-stopclose"><span class="sw"></span></label>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- ============================================ 1. VIDEO GENERATOR -->
+    <section class="tab" id="tab-generate" data-title="Video Generator" data-sub="Turn a script into a narrated video">
+      <!-- loading scene: the tree grows as the video is made -->
+      <div class="card scene-card" id="gen-scene" hidden>
+        <div id="gen-tree"></div>
+        <div class="scene-scrim"></div>
+        <div class="scene-info">
+          <p class="scene-eyebrow" id="scene-eyebrow">Growing your video</p>
+          <div class="scene-pct" id="scene-pct">0<small>%</small></div>
+          <div class="scene-stage" id="scene-stage">Getting started…</div>
+          <div class="scene-eta"><svg><use href="#i-clock"/></svg><span id="scene-eta">Working out the finish time…</span></div>
+          <div class="scene-left" id="scene-left"></div>
+        </div>
+        <div class="scene-actions">
+          <button class="btn glass" id="scene-pause" hidden title="Pause after the current clip - frees up your GPU">Pause</button>
+          <button class="btn glass" id="scene-watch" hidden><svg><use href="#i-play"/></svg>Watch it</button>
+          <button class="btn glass" id="scene-focus" title="Fill the window with the scene (Esc to leave)">Focus view</button>
+          <button class="btn glass" id="scene-close" title="Put the scene away" hidden>Close</button>
+        </div>
+        <div class="scene-bar"><i id="scene-bar"></i></div>
+      </div>
+      <div class="grid-2">
+        <div class="stack">
+          <div class="card">
+            <div class="card-head">
+              <p class="eyebrow">Script</p>
+              <button class="btn link" id="gen-reset" hidden>Start over</button>
+            </div>
+            <div class="dropzone" id="gen-drop" tabindex="0" role="button" aria-label="Import a script">
+              <div class="plus"><svg><use href="#i-plus"/></svg></div>
+              <strong>Drop your script here</strong>
+              <div>or click to browse your files</div>
+              <div class="formats" id="gen-formats">txt · md · docx</div>
+              <div class="upload-bar" hidden><i></i></div>
+            </div>
+            <input type="file" id="gen-input" hidden>
+            <div class="file-chip" id="gen-file" hidden>
+              <div class="ico"><svg><use href="#i-file"/></svg></div>
+              <div class="meta"><div class="name" id="gen-file-name"></div><div class="facts" id="gen-file-facts"></div></div>
+            </div>
+          </div>
+
+          <!-- videos that were started but not finished -->
+          <div class="card reveal" id="gen-unfinished" hidden>
+            <p class="eyebrow">Unfinished videos</p>
+            <ul class="unfinished" id="gen-unfinished-list"></ul>
+          </div>
+
+          <!-- formatting check -->
+          <div class="card reveal" id="gen-check" hidden>
+            <div class="status-head">
+              <div class="status-badge warn" id="gen-check-badge"><svg><use href="#i-alert"/></svg></div>
+              <div><h2 id="gen-check-title"></h2><div class="muted small" id="gen-check-sub"></div></div>
+            </div>
+            <ul class="issues" id="gen-issues"></ul>
+            <ul class="issues note" id="gen-notes" style="margin-top:10px"></ul>
+
+            <div class="confirm" id="gen-format-confirm" hidden>
+              <div class="text">
+                <h3>Format the script for you?</h3>
+                <p>Directions, headings and notes are taken out of the narration and it's split into short scenes. For documentary scripts, the [VISUAL] directions become what the AI draws. Your original file isn't changed.</p>
+                <div class="field" style="margin-top:14px; max-width:260px">
+                  <span>Sentences per scene</span>
+                  <select class="input" id="gen-lps">
+                    <option value="1">1 (shortest clips)</option>
+                    <option value="2" selected>2 (recommended)</option>
+                    <option value="3">3</option>
+                    <option value="4">4 (fewer, longer scenes)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="actions">
+                <button class="btn ghost" id="gen-format-no">No</button>
+                <button class="round-go" id="gen-format-yes" title="Yes, format it" aria-label="Yes, format it"><svg><use href="#i-check"/></svg></button>
+              </div>
+            </div>
+
+            <div class="confirm" id="gen-asis-confirm" hidden>
+              <div class="text">
+                <h3>Use this script as it is?</h3>
+                <p>Each paragraph becomes one scene.</p>
+              </div>
+              <div class="actions">
+                <button class="round-go" id="gen-asis-yes" title="Continue" aria-label="Continue"><svg><use href="#i-check"/></svg></button>
+              </div>
+            </div>
+          </div>
+
+          <!-- ready + start prompt -->
+          <div class="card reveal" id="gen-ready" hidden>
+            <div class="status-head">
+              <div class="status-badge ok"><svg><use href="#i-check"/></svg></div>
+              <div><h2 id="gen-ready-title"></h2><div class="muted small" id="gen-ready-sub"></div></div>
+            </div>
+            <p class="eyebrow">First scenes</p>
+            <ul class="scenes" id="gen-scenes"></ul>
+
+            <div class="confirm" id="gen-start-confirm">
+              <div class="text">
+                <h3>Start the video generation?</h3>
+                <p id="gen-start-note">Choose a voice and where the visuals come from, then press go.</p>
+                <div class="form-grid">
+                  <div class="field full"><span>Visuals</span>
+                    <div class="segmented" id="gen-visuals" role="radiogroup">
+                      <button data-v="ai" class="on" role="radio" aria-checked="true" title="AI video made by ComfyUI on this PC">This PC</button>
+                      <button data-v="server" role="radio" aria-checked="false" title="AI video made on your GPU server">Server</button>
+                      <button data-v="stock" role="radio" aria-checked="false" title="Stock photos">Stock</button>
+                      <button data-v="test" role="radio" aria-checked="false" title="Quick test with plain backgrounds">Test</button>
+                    </div>
+                  </div>
+                  <div class="field full" id="gen-style-field"><span>Style</span>
+                    <button class="style-choice" id="gen-style-btn" type="button" aria-haspopup="dialog">
+                      <i class="st-swatch" id="gen-style-swatch"></i>
+                      <span class="st-text"><span class="st-name" id="gen-style-name">Documentary</span>
+                        <span class="st-desc" id="gen-style-desc"></span></span>
+                      <span class="st-change">Change</span>
+                    </button>
+                    <div id="gen-style-note"></div>
+                  </div>
+                  <div class="field full" id="gen-music-field"><span>Music</span>
+                    <div class="segmented" id="gen-music" role="radiogroup">
+                      <button data-m="script" class="on" role="radio" aria-checked="true" title="Follow the music directions in your script">From script</button>
+                      <button data-m="one" role="radio" aria-checked="false">One song</button>
+                      <button data-m="off" role="radio" aria-checked="false">None</button>
+                    </div>
+                    <select class="input" id="gen-music-track" hidden aria-label="Song to play under the video"></select>
+                    <div class="music-line"><svg><use href="#i-music"/></svg><span id="gen-music-summary">Add your songs in the Music library.</span>
+                      <button class="btn link" id="gen-music-open" type="button">Music library</button></div>
+                  </div>
+                  <div class="field full" id="gen-motion-field"><span>Motion</span>
+                    <div id="gen-cliplen-wrap">
+                      <div class="segmented" id="gen-cliplen" role="radiogroup" aria-label="AI clip length">
+                        <button data-f="33" role="radio" aria-checked="false">2 s clips</button>
+                        <button data-f="49" class="on" role="radio" aria-checked="true">3 s clips</button>
+                        <button data-f="81" role="radio" aria-checked="false">5 s clips</button>
+                      </div>
+                      <span class="hint" id="gen-cliplen-hint"></span>
+                    </div>
+                    <label class="toggle"><span class="tl">Smooth motion<small>Turns the AI's 16 fps clips into fluid 30 fps, and slows short clips slightly instead of looping them.</small></span>
+                      <input type="checkbox" id="gen-smooth" checked><span class="sw"></span></label>
+                    <label class="toggle"><span class="tl">Dissolve between scenes<small>Soft crossfades instead of hard cuts.</small></span>
+                      <input type="checkbox" id="gen-crossfade" checked><span class="sw"></span></label>
+                  </div>
+                  <div class="field full" id="gen-quality-field"><span>Sharpness &amp; size</span>
+                    <div class="quality-row">
+                      <span class="seg-group" id="gen-upscale-group"><span class="seg-label">Upscale</span>
+                      <div class="segmented" id="gen-upscale" role="radiogroup" aria-label="AI upscaling">
+                        <button data-u="off" class="on" role="radio" aria-checked="true" title="No AI upscaling">Off</button>
+                        <button data-u="fast" role="radio" aria-checked="false" title="Real-ESRGAN">Fast</button>
+                        <button data-u="best" role="radio" aria-checked="false" title="SeedVR2">Best</button>
+                      </div></span>
+                      <span class="seg-group"><span class="seg-label">Size</span>
+                      <div class="segmented" id="gen-res" role="radiogroup" aria-label="Video size">
+                        <button data-r="1080p" class="on" role="radio" aria-checked="true">1080p</button>
+                        <button data-r="4k" role="radio" aria-checked="false">4K</button>
+                      </div></span>
+                    </div>
+                    <span class="hint" id="gen-upscale-hint"></span>
+                  </div>
+                  <div class="field full" id="gen-finish-field"><span>Finish</span>
+                    <div class="finish-row">
+                      <label class="field"><span>Colour grade</span><select class="input" id="gen-grade"></select></label>
+                      <label class="toggle"><span class="tl">Film grain<small>Fine, moving grain - makes AI clips feel like one film.</small></span>
+                        <input type="checkbox" id="gen-grain"><span class="sw"></span></label>
+                    </div>
+                    <span class="hint">The grade is one of your Studio looks, applied to the whole video. The final video is also encoded at higher quality.</span>
+                  </div>
+                  <label class="field"><span>Voice</span><select class="input" id="gen-voice"></select></label>
+                  <label class="field" id="gen-workflow-field"><span>ComfyUI workflow</span><select class="input" id="gen-workflow"></select>
+                    <span class="hint" id="gen-workflow-hint"></span></label>
+                  <label class="field" id="gen-key-field"><span>Pexels API key <em class="hint" id="gen-key-opt">(optional)</em></span>
+                    <input class="input" id="gen-key" type="password" autocomplete="off" placeholder="Already set on this PC">
+                    <span class="hint">Used for backup photos if an AI clip fails.</span></label>
+                  <div class="field full" id="gen-server-field" hidden><span>Cluster</span>
+                    <div class="cluster-box">
+                      <div class="cluster-row">
+                        <label class="field"><span>Address</span><input class="input" id="cl-host" placeholder="cluster.example.edu" autocomplete="off"></label>
+                        <label class="field"><span>User name</span><input class="input" id="cl-user" placeholder="your cluster login" autocomplete="off"></label>
+                        <label class="field"><span>GPU</span><select class="input" id="cl-partition"></select></label>
+                      </div>
+                      <div class="st-head">
+                        <button class="btn ghost" id="cl-connect" type="button">Connect this PC</button>
+                        <button class="btn ghost" id="cl-test" type="button">Test</button>
+                        <span class="cl-dot" id="cl-dot"></span><span class="hint" id="cl-status"></span>
+                      </div>
+                      <span class="hint" id="cl-help">Connect once: a window opens where you type your cluster password (the same one as in PuTTY). Studio never sees or stores it - it adds a key for this PC instead. Then press Test.</span>
+                      <div class="cl-quality">
+                        <span class="seg-group"><span class="seg-label">Quality</span>
+                          <div class="segmented" id="cl-quality" role="radiogroup" aria-label="Cluster quality">
+                            <button data-q="best" class="on" role="radio" aria-checked="true">Best</button>
+                            <button data-q="standard" role="radio" aria-checked="false">Standard</button>
+                          </div></span>
+                        <span class="seg-group" id="cl-speed-group"><span class="seg-label">Speed</span>
+                          <div class="segmented" id="cl-speed" role="radiogroup" aria-label="Speed">
+                            <button data-s="full" class="on" role="radio" aria-checked="true">Full</button>
+                            <button data-s="fast" role="radio" aria-checked="false">Faster</button>
+                          </div></span>
+                        <span class="seg-group" id="cl-sfx-group"><span class="seg-label">Sound effects</span>
+                          <div class="segmented" id="cl-sfx" role="radiogroup" aria-label="Sound effects">
+                            <button data-x="off" role="radio" aria-checked="false">Off</button>
+                            <button data-x="low" role="radio" aria-checked="false">Low</button>
+                            <button data-x="medium" class="on" role="radio" aria-checked="true">Medium</button>
+                            <button data-x="high" role="radio" aria-checked="false">High</button>
+                          </div></span>
+                      </div>
+                      <span class="hint" id="cl-quality-hint"></span>
+                      <span class="hint cl-flow" id="cl-flow">Press go and the video joins the cluster queue as its own Slurm job: Studio uploads it, runs <code>sbatch</code>, downloads the results when the job ends, then adds the voice, music, sound and grade here. Load the next script and press go again to queue more.</span>
+                    </div>
+                    <details class="cluster-manual"><summary>Or do it by hand (WinSCP + PuTTY)</summary>
+                    <ol class="server-steps">
+                      <li><div class="st-head"><b>Make the server job</b>
+                          <button class="btn primary" id="srv-make" type="button">Make server job</button>
+                          <button class="btn link" id="srv-show" type="button" hidden>Show it</button></div>
+                        <span class="hint" id="srv-pack-note">One ready-to-run workflow per scene, using the workflow, style, clip length and upscale chosen above, in a zip.</span></li>
+                      <li><div class="st-head"><b>Run it on the server</b>
+                          <button class="btn link" id="srv-copy" type="button">Copy commands</button></div>
+                        <span class="hint">Copy the zip to the server with WinSCP, then in PuTTY:</span>
+                        <pre class="srv-cmds" id="srv-cmds">unzip studio_….zip
+cd studio_…
+bash download_models.sh
+bash run_server.sh</pre>
+                        <span class="hint">On a Slurm cluster use <code>sbatch studio_job.sbatch</code> instead of the last line. When it says Done, download <code>studio_results.zip</code> with WinSCP.</span></li>
+                      <li><div class="st-head"><b>Bring the clips back</b>
+                          <button class="btn ghost" id="srv-import" type="button">Import results…</button>
+                          <input type="file" id="srv-import-file" accept=".zip" hidden></div>
+                        <span class="hint" id="srv-import-note">Pick studio_results.zip.</span></li>
+                      <li><div class="st-head"><b>Finish the video</b></div>
+                        <span class="hint">Press go: the voice, music, on-screen text and the final video are made on this PC.</span></li>
+                    </ol>
+                    </details>
+                  </div>
+                  <label class="toggle full-row"><span class="tl">Burn in captions<small>Off by default. Adds a transcription step.</small></span>
+                    <input type="checkbox" id="gen-captions"><span class="sw"></span></label>
+                </div>
+              </div>
+              <div class="actions">
+                <button class="round-go" id="gen-start" title="Start generation" aria-label="Start generation"><svg><use href="#i-send"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="stack">
+          <div class="tiles">
+            <div class="tile hi"><div class="t-ico"><svg><use href="#i-scenes"/></svg></div><div class="t-val" id="tile-scenes">–</div><div class="t-lbl">Scenes</div></div>
+            <div class="tile c-amber"><div class="t-ico"><svg><use href="#i-clock"/></svg></div><div class="t-val" id="tile-length">–</div><div class="t-lbl">Length</div></div>
+            <div class="tile c-orange"><div class="t-ico"><svg><use href="#i-mic"/></svg></div><div class="t-val" id="tile-voice">–</div><div class="t-lbl">Voice</div></div>
+            <div class="tile c-pink"><div class="t-ico"><svg><use href="#i-layers"/></svg></div><div class="t-val" id="tile-visuals">–</div><div class="t-lbl">Visuals</div></div>
+          </div>
+
+          <div class="card" id="gen-progress-card">
+            <div class="card-head"><p class="eyebrow">Generation</p><span class="pill" id="gen-status-pill"><i class="dot"></i><span>Idle</span></span></div>
+            <div class="idle" id="gen-idle">
+              <svg><use href="#i-clapper"/></svg>
+              <div>No video is being made yet.</div>
+              <div class="small">Import a script to get started.</div>
+            </div>
+            <div id="gen-running" hidden>
+              <div class="progress-wrap">
+                <div class="ring">
+                  <svg viewBox="0 0 170 170">
+                    <defs><linearGradient id="ringgrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a3d"/><stop offset="0.5" stop-color="#ff4f8b"/><stop offset="1" stop-color="#6c4df2"/></linearGradient></defs>
+                    <circle class="track" cx="85" cy="85" r="76" fill="none" stroke-width="8"/>
+                    <circle class="bar" id="gen-ring" cx="85" cy="85" r="76" fill="none" stroke="url(#ringgrad)" stroke-width="8" stroke-linecap="round" stroke-dasharray="477.5" stroke-dashoffset="477.5"/>
+                  </svg>
+                  <div class="center"><div class="pct" id="gen-pct">0<small>%</small></div><div class="lbl">Total</div></div>
+                </div>
+                <ul class="stages" id="gen-stages"></ul>
+              </div>
+              <div class="job-line"><span id="gen-elapsed"></span><span id="gen-eta"></span></div>
+              <div id="gen-alerts"></div>
+              <div class="btn-row" id="gen-running-actions"><button class="btn ghost" id="gen-pause" hidden>Pause</button><button class="btn danger" id="gen-cancel">Cancel generation</button></div>
+              <div id="gen-result" hidden>
+                <div class="viewer" style="min-height:0; margin-top:18px"><video id="gen-video" controls preload="metadata"></video></div>
+                <div class="btn-row">
+                  <button class="btn primary" id="gen-open-folder"><svg><use href="#i-folder"/></svg>Open folder</button>
+                  <a class="btn ghost" id="gen-download" download><svg><use href="#i-download"/></svg>Download</a>
+                  <button class="btn ghost" id="gen-thumb"><svg><use href="#i-frame"/></svg>Make a thumbnail</button>
+                  <button class="btn link" id="gen-another">Make another</button>
+                </div>
+              </div>
+              <details class="log"><summary>Show log</summary><pre id="gen-log"></pre></details>
+            </div>
+          </div>
+
+          <div class="card reveal" id="cq-card" hidden>
+            <div class="card-head"><p class="eyebrow">Cluster queue</p>
+              <button class="btn link" id="cq-clear" type="button" hidden>Clear finished</button></div>
+            <p class="small muted cq-intro">Each video is its own Slurm job. Load another script and press go to add more - they're made as GPUs free up, and finished here one at a time.</p>
+            <div class="cq-lead" id="cq-lead" hidden></div>
+            <ul class="cq-list" id="cq-list"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================ 2. PHOTO EDITOR -->
+    <section class="tab" id="tab-photo" data-title="Photo Editor" data-sub="Apply a preset, fine-tune it and save in the format you need" hidden>
+      <div class="grid-editor">
+        <div class="card flush">
+          <div class="dropzone big" id="photo-drop" tabindex="0" role="button" aria-label="Import a photo">
+            <div class="plus"><svg><use href="#i-plus"/></svg></div>
+            <strong>Drop a photo here</strong>
+            <div>or click to browse your files</div>
+            <div class="formats" id="photo-formats"></div>
+            <div class="upload-bar" hidden><i></i></div>
+          </div>
+          <input type="file" id="photo-input" accept="image/*" hidden>
+          <div id="photo-view" hidden>
+            <div class="viewer">
+              <img id="photo-img" alt="Your photo">
+              <div class="busy" id="photo-busy" hidden><div class="spinner"></div></div>
+            </div>
+            <div class="viewer-bar">
+              <div class="muted small" id="photo-meta"></div>
+              <div class="btn-row" style="margin:0">
+                <button class="btn ghost compare-btn" id="photo-compare" title="Press and hold to see the original"><svg><use href="#i-image"/></svg>Hold for original</button>
+                <button class="btn link" id="photo-new">Open another photo</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="stack">
+          <div class="card" id="photo-help">
+            <p class="eyebrow">How it works</p>
+            <ul class="issues note">
+              <li>Import a photo. Almost any format works.</li>
+              <li>Pick a preset. It's applied straight away, and you can fine-tune it with the sliders.</li>
+              <li>Choose a file name and format, then save.</li>
+            </ul>
+          </div>
+
+          <div class="card reveal" id="photo-edit" hidden>
+            <div class="card-head"><p class="eyebrow">Presets</p>
+              <div class="head-actions">
+                <button class="btn link" id="photo-import" title="Import Lightroom (.xmp, .lrtemplate), LUT (.cube) or Studio (.json) presets, or a .zip preset pack"><svg><use href="#i-upload"/></svg>Import</button>
+                <button class="btn link" id="photo-manage" title="Rename, export or delete your presets">Manage</button>
+                <button class="btn link" id="photo-reset">Reset</button>
+              </div></div>
+            <input type="file" id="photo-preset-input" multiple hidden>
+            <div class="presets" id="photo-presets"></div>
+            <div class="divider"></div>
+            <div class="slider"><label for="photo-strength">Preset strength</label><output id="photo-strength-out">100%</output><input type="range" id="photo-strength" min="0" max="100" value="100"></div>
+            <div class="slider"><label for="photo-brightness">Brightness</label><output id="photo-brightness-out">0</output><input type="range" id="photo-brightness" min="-100" max="100" value="0"></div>
+            <div class="slider"><label for="photo-contrast">Contrast</label><output id="photo-contrast-out">0</output><input type="range" id="photo-contrast" min="-100" max="100" value="0"></div>
+            <div class="slider" style="margin:0"><label for="photo-saturation">Saturation</label><output id="photo-saturation-out">0</output><input type="range" id="photo-saturation" min="-100" max="100" value="0"></div>
+            <div class="save-preset" id="photo-save-preset">
+              <button class="btn ghost" data-act="open"><svg><use href="#i-save"/></svg>Save as preset</button>
+              <div class="save-preset-form" hidden><input class="input" placeholder="Preset name" maxlength="60" aria-label="Preset name"><button class="btn primary" data-act="save">Save</button><button class="btn link" data-act="cancel">Cancel</button></div>
+            </div>
+          </div>
+
+          <div class="card reveal" id="photo-save" hidden>
+            <div class="confirm" style="margin:0">
+              <div class="text">
+                <h3>Save your edit?</h3>
+                <p>It's saved at full resolution to your <b>saved\images</b> folder.</p>
+                <div class="form-grid">
+                  <label class="field full"><span>File name</span><input class="input" id="photo-name" autocomplete="off"></label>
+                  <label class="field"><span>Format</span><select class="input" id="photo-format"></select></label>
+                  <div class="field" id="photo-quality-field"><div class="slider" style="margin:0"><label for="photo-quality">Quality</label><output id="photo-quality-out">92</output><input type="range" id="photo-quality" min="40" max="100" value="92"></div></div>
+                </div>
+              </div>
+              <div class="actions"><button class="round-go" id="photo-save-btn" title="Save" aria-label="Save"><svg><use href="#i-save"/></svg></button></div>
+            </div>
+            <div id="photo-saved" hidden></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================ 3. VIDEO EDITOR -->
+    <section class="tab" id="tab-video" data-title="Video Editor" data-sub="Apply a preset, trim, reshape for YouTube and save in the format you need" hidden>
+      <div class="grid-editor">
+        <div class="card flush">
+          <div class="dropzone big" id="video-drop" tabindex="0" role="button" aria-label="Import a video">
+            <div class="plus"><svg><use href="#i-plus"/></svg></div>
+            <strong>Drop a video here</strong>
+            <div>or click to browse your files</div>
+            <div class="formats" id="video-formats"></div>
+            <div class="upload-bar" hidden><i></i></div>
+          </div>
+          <input type="file" id="video-input" accept="video/*,.mkv,.avi,.wmv,.flv,.mts,.m2ts,.ts,.vob,.3gp" hidden>
+          <div id="video-view" hidden>
+            <div class="viewer">
+              <video id="video-player" controls preload="metadata"></video>
+              <div class="busy" id="video-busy" hidden>
+                <div style="display:flex; flex-direction:column; align-items:center; gap:14px; width:60%">
+                  <div class="spinner"></div>
+                  <div id="video-busy-text" class="small"></div>
+                  <div class="linebar" style="width:100%"><i id="video-busy-bar"></i></div>
+                </div>
+              </div>
+            </div>
+            <div class="viewer-bar">
+              <div class="segmented" id="video-which" style="min-width:240px">
+                <button data-w="original" class="on">Original</button>
+                <button data-w="edited" disabled>Edited</button>
+              </div>
+              <div class="muted small" id="video-meta"></div>
+              <button class="btn link" id="video-new">Open another video</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="stack">
+          <div class="card" id="video-help">
+            <p class="eyebrow">How it works</p>
+            <ul class="issues note">
+              <li>Import a video. MP4, MOV, MKV, AVI, WEBM and most other formats work.</li>
+              <li>Pick a preset. It's applied straight away. Trim or reshape it for YouTube Shorts if you like.</li>
+              <li>Choose a file name and format, then save.</li>
+            </ul>
+          </div>
+
+          <div class="card reveal" id="video-edit" hidden>
+            <div class="card-head"><p class="eyebrow">Presets</p>
+              <div class="head-actions">
+                <button class="btn link" id="video-import" title="Import Lightroom (.xmp, .lrtemplate), LUT (.cube) or Studio (.json) presets, or a .zip preset pack"><svg><use href="#i-upload"/></svg>Import</button>
+                <button class="btn link" id="video-manage" title="Rename, export or delete your presets">Manage</button>
+                <button class="btn link" id="video-reset">Reset</button>
+              </div></div>
+            <input type="file" id="video-preset-input" multiple hidden>
+            <div class="presets" id="video-presets"></div>
+            <div class="divider"></div>
+            <div class="slider"><label for="video-brightness">Brightness</label><output id="video-brightness-out">0</output><input type="range" id="video-brightness" min="-100" max="100" value="0"></div>
+            <div class="slider"><label for="video-contrast">Contrast</label><output id="video-contrast-out">0</output><input type="range" id="video-contrast" min="-100" max="100" value="0"></div>
+            <div class="slider"><label for="video-saturation">Saturation</label><output id="video-saturation-out">0</output><input type="range" id="video-saturation" min="-100" max="100" value="0"></div>
+            <div class="field" style="margin-bottom:16px"><span class="field-label">Frame shape</span>
+              <div class="segmented" id="video-aspect">
+                <button data-a="keep" class="on" title="Keep the original shape">Keep</button>
+                <button data-a="landscape" title="Widescreen - regular YouTube videos">16:9</button>
+                <button data-a="vertical" title="Vertical - YouTube Shorts, TikTok, Reels">9:16</button>
+                <button data-a="square" title="Square - Instagram posts">1:1</button>
+              </div>
+              <span class="hint">16:9 for regular YouTube · 9:16 for Shorts, TikTok and Reels · 1:1 for Instagram</span>
+            </div>
+            <div class="trim-row">
+              <label class="field"><span>Start (seconds)</span><input class="input" type="number" min="0" step="0.1" id="video-trim-start" value="0"><button class="set-now" data-set="start">Use current time</button></label>
+              <label class="field"><span>End (seconds)</span><input class="input" type="number" min="0" step="0.1" id="video-trim-end"><button class="set-now" data-set="end">Use current time</button></label>
+            </div>
+            <label class="toggle"><span class="tl">YouTube-ready sound<small>Evens out the volume to YouTube's standard loudness.</small></span>
+              <input type="checkbox" id="video-yt" checked><span class="sw"></span></label>
+            <div class="btn-row" style="margin-top:10px"><button class="btn primary" id="video-apply" disabled>Apply changes</button><span class="hint" id="video-apply-hint"></span></div>
+            <div class="save-preset" id="video-save-preset">
+              <button class="btn ghost" data-act="open"><svg><use href="#i-save"/></svg>Save look as preset</button>
+              <div class="save-preset-form" hidden><input class="input" placeholder="Preset name" maxlength="60" aria-label="Preset name"><button class="btn primary" data-act="save">Save</button><button class="btn link" data-act="cancel">Cancel</button></div>
+            </div>
+          </div>
+
+          <div class="card reveal" id="video-save" hidden>
+            <div class="confirm" style="margin:0">
+              <div class="text">
+                <h3>Save your edit?</h3>
+                <p>It's saved to your <b>saved\videos</b> folder.</p>
+                <div class="form-grid">
+                  <label class="field full"><span>File name</span><input class="input" id="video-name" autocomplete="off"></label>
+                  <label class="field full"><span>Format</span><select class="input" id="video-format"></select></label>
+                </div>
+              </div>
+              <div class="actions"><button class="round-go" id="video-save-btn" title="Save" aria-label="Save"><svg><use href="#i-save"/></svg></button></div>
+            </div>
+            <div id="video-save-progress" hidden style="margin-top:16px">
+              <div class="linebar"><i id="video-save-bar"></i></div>
+              <div class="job-line"><span id="video-save-text"></span><button class="btn link" id="video-save-cancel" style="padding:0">Cancel</button></div>
+            </div>
+            <div id="video-saved" hidden></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================ 4. THUMBNAILS -->
+    <section class="tab" id="tab-thumb" data-title="Thumbnails" data-sub="Make an eye-catching YouTube thumbnail for your video" hidden>
+      <div class="grid-editor">
+        <div class="stack">
+          <div class="card flush">
+            <div class="thumb-stage">
+              <img id="th-img" alt="Thumbnail preview" hidden>
+              <div class="thumb-empty" id="th-empty"><svg><use href="#i-frame"/></svg>
+                <strong>Pick a background to start</strong>
+                <span>A frame from one of your videos, your own picture, or an AI picture</span></div>
+              <div class="busy" id="th-busy" hidden><div style="display:flex;flex-direction:column;align-items:center;gap:12px"><div class="spinner"></div><span class="small" id="th-busy-text"></span></div></div>
+            </div>
+            <div class="viewer-bar"><div class="muted small">1280 × 720 · the size YouTube recommends</div>
+              <div class="muted small" id="th-frame-label"></div></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><p class="eyebrow">Background</p></div>
+            <div class="th-sources">
+              <div class="th-row">
+                <select class="input" id="th-video" aria-label="One of your finished videos"></select>
+                <button class="btn ghost" id="th-video-go">Use its frames</button>
+              </div>
+              <div class="th-row">
+                <button class="btn ghost" id="th-upload"><svg><use href="#i-upload"/></svg>Import a video or picture</button>
+                <input type="file" id="th-input" hidden>
+              </div>
+              <div class="th-row">
+                <input class="input" id="th-ai-prompt" placeholder="Or describe a picture for the AI to draw…" aria-label="AI picture description">
+                <select class="input" id="th-ai-style" aria-label="Style" style="max-width:190px"></select>
+                <button class="btn ghost" id="th-ai-go" title="Uses ComfyUI - about a minute">AI picture</button>
+              </div>
+            </div>
+            <div class="frames" id="th-frames"></div>
+          </div>
+        </div>
+
+        <div class="stack">
+          <div class="card" id="th-controls">
+            <p class="eyebrow">Text</p>
+            <div class="form-grid">
+              <label class="field full"><span>Title</span><input class="input" id="th-title" maxlength="120" placeholder="The *ghost* ship">
+                <span class="hint">Put *stars* around words to colour them. Short titles (3–5 words) work best.</span></label>
+              <label class="field full"><span>Tag (optional)</span><input class="input" id="th-sub" maxlength="60" placeholder="Unsolved mystery"></label>
+              <div class="field full"><span>Layout</span>
+                <div class="segmented" id="th-layout">
+                  <button data-l="left" class="on">Left</button><button data-l="center">Centre</button>
+                  <button data-l="bottom">Bottom</button><button data-l="none">No text</button>
+                </div></div>
+              <label class="field"><span>Font</span><select class="input" id="th-font"></select></label>
+              <label class="field"><span>Look</span><select class="input" id="th-look"></select></label>
+              <div class="field full"><div class="slider" style="margin:0"><label for="th-size">Text size</label><output id="th-size-out">100%</output><input type="range" id="th-size" min="50" max="160" value="100"></div></div>
+              <div class="field full"><span>Text colour</span><div class="swatches" id="th-color"></div></div>
+              <div class="field full"><span>Highlight colour</span><div class="swatches" id="th-accent"></div></div>
+            </div>
+            <div class="toggles">
+              <label class="toggle"><span class="tl">All capitals</span><input type="checkbox" id="th-caps" checked><span class="sw"></span></label>
+              <label class="toggle"><span class="tl">Shade behind the text</span><input type="checkbox" id="th-shade" checked><span class="sw"></span></label>
+              <label class="toggle"><span class="tl">Outline and shadow</span><input type="checkbox" id="th-outline" checked><span class="sw"></span></label>
+              <label class="toggle"><span class="tl">Punchier colours</span><input type="checkbox" id="th-pop" checked><span class="sw"></span></label>
+              <label class="toggle"><span class="tl">Dark edges</span><input type="checkbox" id="th-vignette" checked><span class="sw"></span></label>
+            </div>
+          </div>
+
+          <div class="card reveal" id="th-save" hidden>
+            <div class="confirm" style="margin:0">
+              <div class="text">
+                <h3>Save the thumbnail?</h3>
+                <p>Saved at 1280 × 720 to your <b>saved\thumbnails</b> folder. JPGs are kept under YouTube's 2 MB limit.</p>
+                <div class="form-grid">
+                  <label class="field full"><span>File name</span><input class="input" id="th-name" autocomplete="off"></label>
+                  <label class="field full"><span>Format</span><select class="input" id="th-format"><option value="jpg">JPG (for YouTube)</option><option value="png">PNG</option></select></label>
+                </div>
+              </div>
+              <div class="actions"><button class="round-go" id="th-save-btn" title="Save" aria-label="Save"><svg><use href="#i-save"/></svg></button></div>
+            </div>
+            <div id="th-saved" hidden></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- style picker -->
+<div class="modal" id="style-modal" hidden role="dialog" aria-modal="true" aria-labelledby="style-title">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <h2 id="style-title">Choose a style</h2>
+        <p class="muted small">Every AI clip in the video is drawn in this look. Preview it on your first scene before you start.</p>
+      </div>
+      <button class="btn ghost" id="style-close">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="style-groups" id="style-groups"></div>
+      <aside class="style-side">
+        <div class="sp-frame" id="sp-frame">
+          <div class="sp-empty" id="sp-empty"><svg><use href="#i-image"/></svg><span>Press <b>Preview</b> to see scene 1 in this style</span></div>
+          <img id="sp-img" alt="" hidden>
+          <div class="busy" id="sp-busy" hidden><div style="display:flex;flex-direction:column;align-items:center;gap:12px"><div class="spinner"></div><span class="small" id="sp-busy-text">Asking ComfyUI…</span></div></div>
+        </div>
+        <div class="sp-name" id="sp-name"></div>
+        <div class="sp-prompt" id="sp-prompt"></div>
+        <div class="btn-row" style="margin-top:14px">
+          <button class="btn ghost" id="sp-preview">Preview on scene 1</button>
+        </div>
+        <div id="sp-impact"></div>
+        <button class="btn primary sp-use" id="sp-use">Use this style</button>
+      </aside>
+    </div>
+  </div>
+</div>
+
+<!-- preset manager -->
+<div class="modal" id="presets-modal" hidden role="dialog" aria-modal="true" aria-labelledby="presets-title">
+  <div class="modal-card presets-card">
+    <div class="modal-head">
+      <div>
+        <h2 id="presets-title">Presets</h2>
+        <p class="muted small">Import Lightroom presets (.xmp, .lrtemplate, or a whole .zip pack), LUTs (.cube) and Studio presets. Export any of them back out, ready for Lightroom.</p>
+      </div>
+      <div class="btn-row" style="margin:0">
+        <button class="btn primary" id="pm-import"><svg><use href="#i-upload"/></svg>Import presets</button>
+        <button class="btn ghost" id="pm-export-all"><svg><use href="#i-download"/></svg>Export all mine</button>
+        <button class="btn ghost" id="pm-folder"><svg><use href="#i-folder"/></svg>Folder</button>
+        <button class="btn ghost" id="pm-close">Close</button>
+      </div>
+    </div>
+    <input type="file" id="pm-input" multiple hidden>
+    <div class="modal-body pm-body">
+      <div id="pm-saved" hidden></div>
+      <p class="eyebrow">Your presets</p>
+      <ul class="pm-list" id="pm-mine"></ul>
+      <p class="empty-note" id="pm-empty">No presets of your own yet. Import some, or use Save as preset in either editor.</p>
+      <details class="pm-builtin"><summary>Built-in presets (export only)</summary><ul class="pm-list" id="pm-builtin"></ul></details>
+    </div>
+  </div>
+</div>
+
+<!-- music library -->
+<div class="modal" id="music-modal" hidden role="dialog" aria-modal="true" aria-labelledby="music-title">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <h2 id="music-title">Music library</h2>
+        <p class="muted small">Your own songs. Tag each with its moods, and Studio picks the best one for every music direction in your script.</p>
+      </div>
+      <div class="btn-row" style="margin:0">
+        <button class="btn ghost" id="music-folder"><svg><use href="#i-folder"/></svg>Open folder</button>
+        <button class="btn ghost" id="music-close">Close</button>
+      </div>
+    </div>
+    <div class="modal-body music-body">
+      <div class="music-lib">
+        <div class="dropzone slim" id="music-drop" tabindex="0" role="button" aria-label="Add songs">
+          <div class="plus"><svg><use href="#i-plus"/></svg></div>
+          <div><strong>Add songs</strong><div class="formats" id="music-formats">mp3 · wav · m4a</div></div>
+          <div class="upload-bar" hidden><i></i></div>
+        </div>
+        <input type="file" id="music-input" multiple hidden>
+        <ul class="tracks" id="music-tracks"></ul>
+        <div class="empty-note" id="music-empty">No songs yet. Add a few with different moods - something cinematic, something calm, something tense.</div>
+      </div>
+      <aside class="style-side music-side">
+        <p class="eyebrow">In this video</p>
+        <div id="music-plan"></div>
+        <details class="cue-help">
+          <summary>How to write music directions</summary>
+          <p>Put them on their own line in your script, before the part they belong to:</p>
+          <ul>
+            <li><code>[MUSIC: soft, mysterious piano in the background]</code> plays softly under the narration.</li>
+            <li><code>[Cinematic music swells - 8 seconds, no narration]</code> plays on its own, full volume.</li>
+            <li>In a documentary script, a line like <code>Cinematic music playing.</code> in an [OPENING] or [VISUAL] block works too. With no narration in that block, the music plays on its own.</li>
+            <li><code>[MUSIC: "Ocean Waves"]</code> plays that exact song from your library.</li>
+            <li><code>[Music fades out]</code> stops it.</li>
+          </ul>
+          <p>Moods (tense, sad, uplifting, eerie…), instruments (piano, strings, drums), how loud (softly, swells) and how long (for 10 seconds) all help pick and place the song.</p>
+        </details>
+      </aside>
+    </div>
+  </div>
+</div>
+<audio id="music-audio" preload="none"></audio>
+
+<div id="toasts" aria-live="polite"></div>
+<script src="/web/tree.js"></script>
+<script src="/web/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "Documentary Clean",
+  "group": "Cinematic",
+  "order": 23,
+  "params": {
+    "contrast": 8,
+    "vibrance": 10,
+    "clarity": 10,
+    "sharpness": 20
+  }
+}

@@ -1,0 +1,368 @@
+"""
+The cluster queue: several videos on the Slurm cluster at once.
+
+Pressing go (Visuals: Server) adds the video here. Studio then, on its own:
+
+  sending      uploads the job and runs sbatch (one upload at a time)
+  queued       Slurm has it (job number shown), waiting for a free GPU
+  running      the clips are being made on the cluster
+  downloading  fetching studio_results.zip
+  waiting      clips are here, waiting for this PC to be free
+  finishing    narration + final video on this PC (one video at a time)
+  done         the video is ready          (or failed / cancelled)
+
+The queue is saved in cluster\\queue.json, so closing Studio doesn't lose it:
+the cluster keeps working and Studio carries on when it's opened again.
+"""
+import os
+import re
+import json
+import time
+import uuid
+import threading
+
+import cluster
+import server_pack
+
+QUEUE_FILE = os.path.join(cluster.DIR, "queue.json")
+LOCK = threading.RLock()
+ACTIVE = ("new", "sending", "queued", "running", "downloading", "waiting", "finishing")
+_stopping = threading.Event()
+_hooks = {}            # set by app.start(): finish(project_dir, opts) -> Job, jobs -> dict
+_threads = {}
+_wake = threading.Event()        # new item for the sender
+_poke = threading.Event()        # something for the watcher
+
+
+# ------------------------------------------------------------------ storage --
+
+def _load() -> list:
+    try:
+        with open(QUEUE_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _save(items: list):
+    os.makedirs(cluster.DIR, exist_ok=True)
+    tmp = QUEUE_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(items, f, indent=1)
+    os.replace(tmp, QUEUE_FILE)
+
+
+def _update(item_id: str, **changes):
+    with LOCK:
+        items = _load()
+        for it in items:
+            if it["id"] == item_id:
+                it.update(changes, updated=time.time())
+        _save(items)
+
+
+def items() -> list:
+    """The queue for the UI, newest first, with live progress of local finishing."""
+    with LOCK:
+        out = _load()
+    jobs = _hooks.get("jobs", {})
+    for it in out:
+        job = jobs.get(it.get("finish_job") or "")
+        if it["state"] == "finishing" and job is not None:
+            it["progress"] = round(job.progress, 3)
+            act = next((s for s in job.stages if s["state"] == "active"), None)
+            it["detail"] = (act or {}).get("detail") or (act or {}).get("label") or it.get("detail", "")
+        it.pop("opts", None)          # (has the voice etc. - not needed by the page)
+    return list(reversed(out))
+
+
+# -------------------------------------------------------------------- add --
+
+def _make_pack(project_dir: str, opts: dict) -> dict:
+    if opts.get("quality") == "best":
+        return server_pack.make_quality_pack(project_dir, opts["style"], opts.get("upscale", "best"),
+                                             opts.get("smooth", True), opts.get("speed", "full"),
+                                             opts.get("sfx", True), opts.get("resolution", "1080p"))
+    return server_pack.make_pack(project_dir, opts["workflow_path"], opts["style"], opts["clip_frames"],
+                                 opts.get("upscale", "off"), opts.get("smooth", True))
+
+
+def add(project_id: str, project_dir: str, title: str, opts: dict) -> dict:
+    with LOCK:
+        items_ = _load()
+        if any(it["project_id"] == project_id and it["state"] in ACTIVE for it in items_):
+            raise ValueError("This video is already in the cluster queue.")
+    info = _make_pack(project_dir, opts)
+    partition = cluster.load_config().get("partition") or "bigbatch"
+    skip = server_pack.clips_match(project_dir, info["signature"])
+    it = {"id": uuid.uuid4().hex[:8], "project_id": project_id, "title": title,
+          "scenes": info["scenes"], "shots": info.get("shots"), "workflow": info["workflow"],
+          "models_total": len(dict.fromkeys(info.get("models") or [])),
+          "quality": opts.get("quality", "standard"), "partition": partition,
+          "folder": info["folder"], "zip": info["zip"], "signature": info["signature"],
+          "job_id": None, "state": "waiting" if skip else "new",
+          "detail": "Clips already made - waiting to finish here" if skip else "Waiting to upload",
+          "progress": 0.0, "added": time.time(), "updated": time.time(),
+          "opts": {k: v for k, v in opts.items() if k not in ("pexels_key", "pixabay_key")},
+          "error": None, "final": None, "finish_job": None, "log": []}
+    with LOCK:
+        items_ = _load()
+        items_.append(it)
+        _save(items_)
+    _wake.set()
+    _poke.set()
+    return it
+
+
+def cancel(item_id: str) -> dict:
+    with LOCK:
+        it = next((x for x in _load() if x["id"] == item_id), None)
+    if not it:
+        raise ValueError("That video isn't in the queue any more.")
+    if it["state"] in ("queued", "running") and it.get("job_id"):
+        cluster.cancel(it["job_id"])
+    if it["state"] == "finishing":
+        job = _hooks.get("jobs", {}).get(it.get("finish_job") or "")
+        if job is not None and _hooks.get("cancel"):
+            _hooks["cancel"](job)
+    if it["state"] in ACTIVE:
+        _update(item_id, state="cancelled", detail="Cancelled")
+    return it
+
+
+def remove(item_id: str):
+    with LOCK:
+        items_ = _load()
+        it = next((x for x in items_ if x["id"] == item_id), None)
+        if it and it["state"] in ACTIVE and it["state"] not in ("new",):
+            raise ValueError("Cancel it first - it's still on the cluster or being finished.")
+        _save([x for x in items_ if x["id"] != item_id])
+
+
+def clear_finished():
+    with LOCK:
+        _save([x for x in _load() if x["state"] in ACTIVE])
+
+
+# ---------------------------------------------------------------- workers --
+
+_live = {}          # per item, while sending: model counter, last write time
+_DOT = re.compile(r"^\s*\d+[KMG]\s+[.\s]+?(\d+)%\s+(\S+)\s+(\S+)\s*$")
+_GET = re.compile(r"^\s*(have|get)\s+(\S+)")
+
+
+def _log(item_id: str, line: str):
+    """A line from the cluster while a job is being sent. Turned into a readable
+    status ("Downloading model 3 of 12: ... 45%, 4m left") and a short log."""
+    live = _live.setdefault(item_id, {"n": 0, "file": "", "t": 0.0, "pct": 0})
+    line = line.rstrip()
+    if not line.strip():
+        return
+    changes, add = {}, True
+    dot = _DOT.match(line)
+    with LOCK:
+        it = next((x for x in _load() if x["id"] == item_id), None)
+    if not it:
+        return
+    if not it.get("models_total") and "total" not in live:
+        info = server_pack.pack_info(os.path.join(_hooks.get("projects", ""), it["project_id"])) or {}
+        live["total"] = len(dict.fromkeys(info.get("models") or [])) or 1
+    total = max(1, int(it.get("models_total") or live.get("total") or 1))
+    if dot:
+        add = False
+        pct, speed, eta = int(dot.group(1)), dot.group(2), dot.group(3)
+        if time.time() - live["t"] < 2.0 and pct == live["pct"]:
+            return                                    # don't rewrite the queue file for every line
+        live["pct"] = pct
+        changes["detail"] = (f"Downloading model {live['n']} of {total}: {live['file']} - "
+                             f"{pct}%, {speed}/s, {eta} left")
+        changes["progress"] = min(0.99, ((live["n"] - 1) + pct / 100) / total)
+    elif (m := _GET.match(line)):
+        live["n"] += 1
+        live["file"] = os.path.basename(m.group(2))
+        live["pct"] = 0
+        if m.group(1) == "get":
+            changes["detail"] = f"Downloading model {live['n']} of {total}: {live['file']}"
+        else:
+            changes["detail"] = f"Checking models: {live['n']} of {total} already on the cluster"
+        changes["progress"] = min(0.99, live["n"] / total if m.group(1) == "have" else (live["n"] - 1) / total)
+    elif line.startswith("[Cluster] Uploading"):
+        changes["detail"], changes["progress"] = "Uploading the job to the cluster", 0.0
+    elif "Checking the model files" in line:
+        changes["detail"] = "Checking the model files on the cluster"
+    elif line.startswith("[Cluster] Submitting"):
+        changes["detail"], changes["progress"] = "Submitting to Slurm", 1.0
+    elif "FAILED" in line:
+        changes["detail"] = line.strip()
+    live["t"] = time.time()
+    with LOCK:
+        items_ = _load()
+        for x in items_:
+            if x["id"] == item_id:
+                if add:
+                    x.setdefault("log", []).append(line[:300])
+                    x["log"] = x["log"][-40:]
+                x.update(changes)
+                x["updated"] = time.time()
+        _save(items_)
+
+
+def _sender():
+    """Uploads and sbatch-es new entries, one at a time (in the order they were added)."""
+    while True:
+        with LOCK:
+            nxt = next((x for x in _load() if x["state"] == "new"), None)
+        if not nxt:
+            _wake.wait(5)
+            _wake.clear()
+            continue
+        iid = nxt["id"]
+        _live.pop(iid, None)
+        _update(iid, state="sending", detail="Uploading to the cluster", progress=0.0, started=time.time())
+        # Re-pack just before sending, so it always carries this Studio's latest
+        # cluster scripts (same script + settings = same job, nothing is redone)
+        if nxt.get("opts"):
+            try:
+                info = _make_pack(os.path.join(_hooks["projects"], nxt["project_id"]), nxt["opts"])
+                nxt.update(zip=info["zip"], folder=info["folder"])
+                _update(iid, zip=info["zip"], folder=info["folder"],
+                        models_total=len(dict.fromkeys(info.get("models") or [])))
+            except Exception as e:  # noqa: BLE001 - keep the pack made when it was added
+                _log(iid, f"(couldn't re-pack, sending the original: {e})")
+        try:
+            job_id = cluster.submit(nxt["zip"], nxt["folder"], nxt["partition"],
+                                    on_line=lambda l, i=iid: _log(i, l))
+        except cluster.ClusterError as e:
+            _update(iid, state="failed", error=str(e), detail="Couldn't send it to the cluster")
+            continue
+        with LOCK:
+            cur = next((x for x in _load() if x["id"] == iid), {})
+        if cur.get("state") == "cancelled":          # cancelled while uploading
+            cluster.cancel(job_id)
+            continue
+        _update(iid, state="queued", job_id=job_id, detail=f"Job {job_id} is queued for a GPU",
+                submitted=time.time(), progress=0.0)
+        _poke.set()
+        info = server_pack.pack_info(os.path.join(_hooks["projects"], nxt["project_id"])) or {}
+        if info.get("signature") == nxt["signature"]:
+            info.update(job_id=job_id, partition=nxt["partition"])
+            server_pack.save_pack_info(os.path.join(_hooks["projects"], nxt["project_id"]), info)
+
+
+def _progress(log_line: str, scenes: int) -> tuple:
+    st = re.search(r"Step (\d+)/(\d+): (.*)", log_line or "")
+    if st:
+        n, total = int(st.group(1)), int(st.group(2))
+        return n / max(1, total), st.group(3).strip()[:80]
+    m = re.search(r"Scene \d+ \((\d+)/(\d+)\)", log_line or "")
+    if "Done in" in (log_line or ""):
+        return 1.0, "All clips made"
+    if m:
+        n, total = int(m.group(1)), int(m.group(2))
+        return (n - 1) / max(1, total), f"Clip {n} of {total} on the cluster"
+    return 0.0, "Starting ComfyUI on the cluster"
+
+
+def _watcher():
+    """Checks every job on the cluster in one go, downloads finished ones, and
+    finishes them on this PC one at a time."""
+    misses = 0
+    while True:
+        with LOCK:
+            items_ = _load()
+        on_cluster = [x for x in items_ if x["state"] in ("queued", "running") and x.get("job_id")]
+        if on_cluster:
+            try:
+                states = cluster.status_many([(x["job_id"], x["folder"]) for x in on_cluster])
+                misses = 0
+            except cluster.ClusterError as e:
+                misses += 1
+                states = {}
+                if misses in (3, 20):
+                    for x in on_cluster:
+                        _update(x["id"], detail=f"Can't reach the cluster right now ({e}) - still trying")
+            for x in on_cluster:
+                st = states.get(x["job_id"])
+                if not st:
+                    continue
+                if st["active"]:
+                    if st["state"] == "PENDING":
+                        why = f" ({st['reason']})" if st.get("reason") and st["reason"] != "None" else ""
+                        _update(x["id"], state="queued", detail=f"Job {x['job_id']} is queued for a GPU{why}")
+                    else:
+                        p, d = _progress(st.get("last", ""), x["scenes"])
+                        extra = {} if x.get("running_since") else {"running_since": time.time()}
+                        _update(x["id"], state="running", progress=p, detail=f"Job {x['job_id']}: {d}",
+                                cluster_tail=st.get("tail", [])[-12:], **extra)
+                elif st["results"]:
+                    _update(x["id"], state="downloading", progress=1.0, detail="Downloading the clips")
+                    project_dir = os.path.join(_hooks["projects"], x["project_id"])
+                    dest = os.path.join(server_pack.server_dir(project_dir), "studio_results.zip")
+                    try:
+                        cluster.fetch(x["folder"], dest)
+                        r = server_pack.import_results(project_dir, dest, signature=x["signature"])
+                        miss = f" (no clip for scene {', '.join(map(str, r['missing']))})" if r["missing"] else ""
+                        got = f"{r.get('shots', r['imported'])} shots" + (f" + {r['sfx']} sound beds" if r.get("sfx") else "")
+                        _update(x["id"], state="waiting", progress=0.0,
+                                detail=f"{got} downloaded{miss} - waiting to finish here")
+                    except (cluster.ClusterError, ValueError) as e:
+                        _update(x["id"], state="failed", error=str(e), detail="Download failed")
+                else:
+                    tail = st.get("last") or st["state"]
+                    _update(x["id"], state="failed", detail=f"Job {x['job_id']} ended ({st['state']}) without clips",
+                            error=f"Last line on the cluster: {tail}")
+
+        # Finish one video at a time on this PC
+        jobs = _hooks.get("jobs", {})
+        with LOCK:
+            items_ = _load()
+        fin = next((x for x in items_ if x["state"] == "finishing"), None)
+        if _stopping.is_set():
+            return
+        if fin:
+            job = jobs.get(fin.get("finish_job") or "")
+            if job is None:                         # Studio was restarted mid-way
+                _update(fin["id"], state="waiting", detail="Starting again")
+            elif job.status != "running":
+                if job.status == "done":
+                    _update(fin["id"], state="done", progress=1.0, final=(job.result or {}).get("path"),
+                            detail="Your video is ready")
+                elif job.status == "cancelled":
+                    _update(fin["id"], state="cancelled", detail="Cancelled")
+                else:
+                    _update(fin["id"], state="failed", error=job.error, detail="Finishing failed")
+        else:
+            nxt = next((x for x in items_ if x["state"] == "waiting"), None)
+            if nxt and _hooks.get("finish"):
+                try:
+                    job = _hooks["finish"](nxt["project_id"], nxt["opts"])
+                    _update(nxt["id"], state="finishing", finish_job=job.id, progress=0.0,
+                            detail="Narration and final video on this PC")
+                except Exception as e:  # noqa: BLE001 - shown to the user
+                    _update(nxt["id"], state="failed", error=str(e), detail="Couldn't start finishing")
+        busy = any(x["state"] in ("finishing", "downloading", "waiting") for x in items_)
+        _poke.wait(5 if busy else 20)
+        _poke.clear()
+
+
+def stop():
+    _stopping.set()
+
+
+def start(projects_dir: str, finish, jobs: dict, cancel_job):
+    """Called once when Studio starts."""
+    _hooks.update(projects=projects_dir, finish=finish, jobs=jobs, cancel=cancel_job)
+    # Anything that was mid-upload or mid-finish when Studio closed starts that step again
+    with LOCK:
+        items_ = _load()
+        for it in items_:
+            if it["state"] == "sending":
+                it["state"], it["detail"] = "new", "Waiting to upload (again)"
+            elif it["state"] in ("finishing", "downloading"):
+                it["state"] = "waiting" if it["state"] == "finishing" else "running"
+        _save(items_)
+    for name, fn in (("sender", _sender), ("watcher", _watcher)):
+        if name not in _threads or not _threads[name].is_alive():
+            _threads[name] = threading.Thread(target=fn, daemon=True, name=f"cluster-{name}")
+            _threads[name].start()

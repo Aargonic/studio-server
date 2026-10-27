@@ -1,0 +1,20 @@
+{
+  "format": "studio-preset",
+  "version": 1,
+  "name": "Desert Heat",
+  "group": "Cinematic",
+  "order": 22,
+  "params": {
+    "temperature": 55,
+    "saturation": 10,
+    "contrast": 20,
+    "highlights": -25,
+    "hsl": {
+      "yellow": {
+        "h": 0,
+        "s": 20,
+        "l": 0
+      }
+    }
+  }
+}

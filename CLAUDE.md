@@ -1,0 +1,36 @@
+# Studio Server — notes for Claude Code
+
+AI video pipeline (script → Kokoro voice → AI clips → music/text → final mp4) with a
+point-and-click front end ("Studio"). This folder is the **server copy**: AI clips are
+made on a Slurm GPU cluster, everything else is finished on this PC.
+`README.md` is the user-facing manual — keep it in sync when behaviour changes.
+
+## Layout
+- `studio_app.py` opens the desktop window (pywebview/Edge) around `app.py` (HTTP server, port 7880, all API routes).
+- `web\` — front end: `index.html`, `app.js`, `style.css`, `tree.js` (loading-scene animation).
+- `cluster.py` — SSH/SCP to the cluster (key in `cluster\id_ed25519`, settings in `cluster\cluster.json`).
+- `cluster_queue.py` — the cluster queue: one Slurm job per video, state saved in `cluster\queue.json`,
+  downloads results and finishes videos locally one at a time. Survives Studio restarts.
+- `server_pack.py` — builds the per-project job zip (`projects\<p>\server\studio_<p>.zip`).
+- `server_files\` — what runs ON the cluster: `studio_job.sbatch`, `run_server.sh`,
+  `studio_server_run.py` (ComfyUI runner, skips finished scenes), `studio_quality.py` ("Best" mode:
+  Qwen3.5 shot planner → Qwen-Image stills → Wan 2.2 I2V → SeedVR2 upscale → Stable Audio SFX).
+- Local pipeline steps: `tts_kokoro.py`, `fetch_media.py`, `enhance.py`, `music.py`, `onscreen.py`,
+  `looks.py`, `assemble_video.py`, `pipeline.py` (CLI), plus editors/thumbnail tools.
+- `projects\`, `saved\`, `music\`, `workspace\` are user data — don't delete or rewrite them.
+
+## Running
+- Python env: `..\ai_video_pipeline\.venv` (Python 3.12). Launch with `start_studio.bat` (keeps a console)
+  or the Studio Server desktop shortcut. Logs: `workspace\studio.log`.
+- The user must fully close Studio (incl. the black console) and reopen it to pick up code changes.
+- Sibling folder `..\ai_video_pipeline` is the older local-GPU Studio (port 7860); it is NOT this project.
+
+## Cluster
+- Host/user in `cluster\cluster.json`; partitions `bigbatch` (24 GB) and `biggpu` (96 GB).
+- Remote paths: jobs in `~/studio_jobs`, models in `~/comfy/models` (ComfyUI 0.39 on both sides).
+- Never print or copy the private key; don't run `scancel`/destructive remote commands without asking.
+
+## Working here
+- No git yet; there are no automated tests. Test cluster changes against a simulated/stand-in cluster,
+  and tell the user plainly what has not been run on the real cluster.
+- The user is not a programmer: explain results in plain words, give exact steps to try them.

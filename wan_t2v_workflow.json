@@ -1,0 +1,69 @@
+{
+  "37": {
+    "class_type": "UNETLoader",
+    "_meta": {"title": "Load Diffusion Model"},
+    "inputs": {"unet_name": "wan2.1_t2v_1.3B_bf16.safetensors", "weight_dtype": "default"}
+  },
+  "38": {
+    "class_type": "CLIPLoader",
+    "_meta": {"title": "Load CLIP"},
+    "inputs": {"clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors", "type": "wan"}
+  },
+  "39": {
+    "class_type": "VAELoader",
+    "_meta": {"title": "Load VAE"},
+    "inputs": {"vae_name": "wan_2.1_vae.safetensors"}
+  },
+  "48": {
+    "class_type": "ModelSamplingSD3",
+    "_meta": {"title": "ModelSamplingSD3"},
+    "inputs": {"shift": 8.0, "model": ["37", 0]}
+  },
+  "6": {
+    "class_type": "CLIPTextEncode",
+    "_meta": {"title": "CLIP Text Encode (Positive Prompt)"},
+    "inputs": {
+      "text": "A 19th-century sailing ship drifting through thick fog on a calm grey ocean, wide establishing shot, slow pan, cinematic historical documentary footage, realistic, natural lighting",
+      "clip": ["38", 0]
+    }
+  },
+  "7": {
+    "class_type": "CLIPTextEncode",
+    "_meta": {"title": "CLIP Text Encode (Negative Prompt)"},
+    "inputs": {
+      "text": "bright colors, overexposed, static, blurry details, subtitles, text, watermark, worst quality, low quality, jpeg artifacts, ugly, deformed, extra fingers, poorly drawn hands, poorly drawn face, still picture, messy background",
+      "clip": ["38", 0]
+    }
+  },
+  "40": {
+    "class_type": "EmptyHunyuanLatentVideo",
+    "_meta": {"title": "EmptyHunyuanLatentVideo"},
+    "inputs": {"width": 832, "height": 480, "length": 33, "batch_size": 1}
+  },
+  "3": {
+    "class_type": "KSampler",
+    "_meta": {"title": "KSampler"},
+    "inputs": {
+      "seed": 82628696717253,
+      "steps": 30,
+      "cfg": 6.0,
+      "sampler_name": "uni_pc",
+      "scheduler": "simple",
+      "denoise": 1.0,
+      "model": ["48", 0],
+      "positive": ["6", 0],
+      "negative": ["7", 0],
+      "latent_image": ["40", 0]
+    }
+  },
+  "8": {
+    "class_type": "VAEDecode",
+    "_meta": {"title": "VAE Decode"},
+    "inputs": {"samples": ["3", 0], "vae": ["39", 0]}
+  },
+  "47": {
+    "class_type": "SaveWEBM",
+    "_meta": {"title": "Save WEBM"},
+    "inputs": {"images": ["8", 0], "filename_prefix": "wan21_t2v_test", "codec": "vp9", "fps": 16.0, "crf": 24.0}
+  }
+}

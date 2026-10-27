@@ -1,0 +1,20 @@
+# Your videos, songs, saved edits and temporary files
+projects/
+workspace/
+music/
+saved/
+
+# Cluster login key and live state (cluster.json, connect_once.bat are kept)
+cluster/id_ed25519
+cluster/id_ed25519.pub
+cluster/known_hosts
+cluster/queue.json
+
+# Personal settings and your own presets
+studio_settings.json
+presets/user/
+
+# Python leftovers
+__pycache__/
+*.pyc
+.venv/
