@@ -14,6 +14,11 @@ of on this PC. Open it with `start_studio.bat` in this folder, or run
 `create_desktop_shortcut.bat` once to get a **Studio Server** icon. It runs
 next to the normal Studio on its own port (7880) and keeps its own projects.
 It uses the Python environment of `Documents\ai_video_pipeline`.
+The icon opens just the Studio Server window, with no black console, and its
+own taskbar button. It does **not** start ComfyUI on this PC, since the clips
+are made on the cluster. If you need it (style previews, AI thumbnails, or
+Visuals: AI video), click the ComfyUI pill and press **Start ComfyUI**, or
+switch on **Start ComfyUI when Studio opens** there.
 
 **Easiest: let Studio send it.** On the start card choose **Visuals: Server**.
 Under **Cluster**, fill in the address and your user name and pick the GPU

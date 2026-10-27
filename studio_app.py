@@ -39,7 +39,7 @@ if sys.stdout is None or os.path.basename(sys.executable).lower().startswith("py
 import app  # noqa: E402  (after the log redirect so its output is captured)
 
 PREFERRED_PORT = 7880          # the server copy of Studio, so it can run next to the normal one
-WINDOW_TITLE = "Studio"
+WINDOW_TITLE = "Studio Server"
 WINDOW_SIZE = (1440, 920)
 MIN_SIZE = (1100, 700)
 BACKGROUND = "#221e41"
@@ -90,7 +90,8 @@ def set_taskbar_identity():
     if os.name == "nt":
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Studio.AIVideoPipeline")
+            # Its own ID, so it gets its own taskbar button next to the normal Studio
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Studio.AIVideoPipeline.Server")
         except Exception:
             pass
 

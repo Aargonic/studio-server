@@ -1469,7 +1469,7 @@ function showScene(jobId) {
 function hideScene() {
   setFocus(false);
   $("#gen-scene").hidden = true;
-  document.title = "Studio";
+  document.title = "Studio Server";
 }
 
 function updateScene(j) {
@@ -1488,7 +1488,7 @@ function updateScene(j) {
     $("#scene-eta").textContent = j.paused ? "Paused. Press Resume to carry on" : "Finishing this clip first";
     $("#scene-left").textContent = `Worked for ${fmtDuration(j.elapsed)} so far`;
     GEN.finishAt = null;  // the finish time moves on by however long it's paused
-    document.title = `Paused ${pct}% · Studio`;
+    document.title = `Paused ${pct}% · Studio Server`;
     return;
   }
   const pct = Math.round(j.progress * 100);
@@ -1506,7 +1506,7 @@ function updateScene(j) {
     $("#scene-eta").textContent = "Working out the finish time…";
     $("#scene-left").textContent = `Running for ${fmtDuration(j.elapsed)}`;
   }
-  document.title = `${pct}% · Studio`;  // shows on the taskbar too
+  document.title = `${pct}% · Studio Server`;  // shows on the taskbar too
 }
 
 function sceneFinish(j) {
@@ -1516,7 +1516,7 @@ function sceneFinish(j) {
   $("#scene-pause").hidden = true;
   if (j.status === "done") {
     GEN.tree.setState("done");
-    document.title = "Video ready · Studio";
+    document.title = "Video ready · Studio Server";
     $("#scene-pct").innerHTML = `100<small>%</small>`;
     $("#scene-bar").style.width = "100%";
     $("#scene-eyebrow").textContent = "Your video is ready";
@@ -1527,7 +1527,7 @@ function sceneFinish(j) {
     $("#scene-watch").hidden = false;
   } else {
     GEN.tree.setState("failed");
-    document.title = "Studio";
+    document.title = "Studio Server";
     const cancelled = j.status === "cancelled";
     $("#scene-eyebrow").textContent = cancelled ? "Generation cancelled" : "Generation stopped";
     $("#scene-stage").textContent = cancelled

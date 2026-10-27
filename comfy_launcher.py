@@ -25,7 +25,9 @@ LOG = os.path.join(ROOT, "workspace", "comfyui.log")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 NEW_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0
 
-DEFAULTS = {"comfyui_folder": "", "comfyui_autostart": True, "comfyui_stop_on_close": True}
+# The server copy makes its clips on the cluster, so it doesn't start a local
+# ComfyUI unless asked (the ComfyUI pill can still start it, or turn this on).
+DEFAULTS = {"comfyui_folder": "", "comfyui_autostart": False, "comfyui_stop_on_close": True}
 
 _lock = threading.Lock()
 _state = {"proc": None, "started_at": None, "error": None, "folder": None}
@@ -211,7 +213,7 @@ def stop():
 
 def autostart(url: str):
     """Called when Studio opens."""
-    if load_settings().get("comfyui_autostart", True):
+    if load_settings().get("comfyui_autostart", False):
         threading.Thread(target=start, args=(url,), daemon=True).start()
 
 
