@@ -27,6 +27,7 @@ import server_pack
 QUEUE_FILE = os.path.join(cluster.DIR, "queue.json")
 LOCK = threading.RLock()
 ACTIVE = ("new", "sending", "queued", "running", "downloading", "waiting", "finishing")
+MAX_CONTINUES = 3                 # automatic re-sends after a job hits the cluster's time limit
 _stopping = threading.Event()
 _hooks = {}            # set by app.start(): finish(project_dir, opts) -> Job, jobs -> dict
 _threads = {}
@@ -308,6 +309,15 @@ def _watcher():
                                 detail=f"{got} downloaded{miss} - waiting to finish here")
                     except (cluster.ClusterError, ValueError) as e:
                         _update(x["id"], state="failed", error=str(e), detail="Download failed")
+                elif st["state"].startswith("TIMEOUT") and x.get("continues", 0) < MAX_CONTINUES:
+                    # Out of cluster time (long videos in Best quality take days). Send it
+                    # again: the new job skips everything already made and carries on.
+                    n = x.get("continues", 0) + 1
+                    _log(x["id"], f"[Cluster] Job {x['job_id']} used up its time limit - sending it again "
+                                  f"to carry on ({n} of {MAX_CONTINUES})")
+                    _update(x["id"], state="new", continues=n, running_since=None, error=None,
+                            detail=f"Job {x['job_id']} ran out of cluster time - sending it again to carry on")
+                    _wake.set()
                 else:
                     tail = st.get("last") or st["state"]
                     _update(x["id"], state="failed", detail=f"Job {x['job_id']} ended ({st['state']}) without clips",

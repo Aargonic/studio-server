@@ -41,7 +41,14 @@ as GPUs free up. Studio:
 - tells you when each one is ready. **Open** shows the finished video.
 
 The queue is saved, so if you close Studio, the cluster keeps working and
-Studio carries on when you open it again. **Cancel** runs `scancel`. Scenes
+Studio carries on when you open it again. If a job uses up the cluster's time
+limit (3 days on bigbatch and biggpu), Studio sends it again by itself, up to
+3 times; each new job skips everything already made and carries on.
+
+**How long Best takes.** On bigbatch, one 5-second clip in Best with the full
+20 steps takes about 73 minutes, so a 44-scene script (about 60 shots) needs
+roughly 3 days for the animation alone. **Faster** (4 steps) is about 5 times
+quicker. biggpu should be quicker too, but its speed hasn't been measured yet. **Cancel** runs `scancel`. Scenes
 whose text didn't change are reused, not made again.
 
 **Quality: Best** (Cluster box). For each video, the cluster does:

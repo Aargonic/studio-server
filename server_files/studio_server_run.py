@@ -121,7 +121,24 @@ def run_prompt(server, graph, timeout):
                 return None, msg
             return entry.get("outputs", {}), None
         time.sleep(3)
+    cancel_prompt(server, pid)
     return None, f"timed out after {timeout} s"
+
+
+def cancel_prompt(server, pid):
+    """Take a prompt we gave up on out of ComfyUI, so it doesn't keep the GPU busy
+    and make everything queued after it time out too."""
+    try:
+        running = any(e[1] == pid for e in get_json(f"{server}/queue").get("queue_running", []))
+    except Exception:  # noqa: BLE001
+        running = False
+    try:
+        post_json(f"{server}/queue", {"delete": [pid]}, timeout=30)
+        if running:
+            post_json(f"{server}/interrupt", {"prompt_id": pid}, timeout=30)
+            log("  (stopped that step in ComfyUI so the next one can start)")
+    except Exception as e:  # noqa: BLE001
+        log(f"  (couldn't stop that step in ComfyUI: {e})")
 
 
 def fetch_output(server, outputs, out_base, exts):
@@ -200,7 +217,8 @@ def main():
     global LOG
     ap = argparse.ArgumentParser()
     ap.add_argument("--server", default=os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188"))
-    ap.add_argument("--timeout", type=int, default=3600, help="Seconds allowed per job")
+    ap.add_argument("--timeout", type=int, default=4 * 3600,
+                    help="Seconds allowed per ComfyUI step (a full-quality clip can take over an hour)")
     args = ap.parse_args()
     server = args.server.rstrip("/")
 
