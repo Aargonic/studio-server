@@ -74,6 +74,9 @@ pre { margin: 6px 0 0; background: var(--inset); border-radius: 12px; padding: 1
 .banner { background: rgba(255,107,122,.14); color: #ffc2c9; border-radius: 14px; padding: 10px 14px;
   font-size: 13px; margin-bottom: 12px; }
 footer { text-align: center; color: var(--faint); font-size: 12px; margin-top: 18px; }
+.getapp { display: block; text-align: center; background: linear-gradient(165deg, #8163ff, #5f41e6); color: #fff;
+  text-decoration: none; border-radius: 20px; padding: 14px; font-weight: 600; margin-top: 18px; }
+.getapp small { display: block; font-weight: 400; opacity: .8; font-size: 12px; margin-top: 2px; }
 button.refresh { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 999px;
   padding: 6px 12px; font: inherit; font-size: 12px; }
 </style>
@@ -86,7 +89,9 @@ button.refresh { background: none; border: 1px solid var(--line); color: var(--m
 </header>
 <div class="banner" id="banner" hidden></div>
 <main id="main"></main>
+<a class="getapp" id="getapp" href="/app.apk" hidden>Get the Android app<small>Notifications when a video is ready</small></a>
 <footer><button class="refresh" id="refresh" type="button">Refresh</button>
+  <button class="refresh" id="appset" type="button" hidden>App settings</button>
   <div style="margin-top:8px">Updates every 10 seconds · view only</div></footer>
 
 <script>
@@ -98,6 +103,8 @@ const STEPS = [["Send", ["new", "sending"]], ["Queue", ["queued"]], ["GPU", ["ru
   ["Download", ["downloading"]], ["Finish", ["waiting", "finishing"]]];
 const ACTIVE = (x) => !["done", "failed", "cancelled"].includes(x.state);
 let lastOk = 0, logOpen = false;
+const IN_APP = navigator.userAgent.includes("StudioServerApp");
+const IS_ANDROID = /Android/i.test(navigator.userAgent);
 
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 function dur(sec) {
@@ -172,6 +179,7 @@ function render(d) {
     log.addEventListener("toggle", () => (logOpen = log.open));
     const pre = log.querySelector("pre"); pre.scrollTop = pre.scrollHeight;
   }
+  $("#getapp").hidden = !(d.apk && IS_ANDROID && !IN_APP);
   const b = $("#banner");
   b.hidden = d.connected !== false;
   b.textContent = "Studio isn't connected to the cluster. Open Studio on your PC to check.";
@@ -195,6 +203,8 @@ async function load() {
 // (The key stays in the address: iPhones give home-screen apps their own cookies,
 // so the saved icon needs the key in its link.)
 $("#refresh").addEventListener("click", load);
+$("#appset").hidden = !IN_APP;
+$("#appset").addEventListener("click", () => { location.href = "studioapp://settings"; });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 load();
 setInterval(() => { if (!document.hidden) load(); }, 10000);

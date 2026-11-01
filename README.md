@@ -58,6 +58,17 @@ the network: allow it on **Private networks**. To check from outside your
 home too, install Tailscale (free) on the PC and the phone; Studio then shows
 a second QR code for that. Times in the cluster log are UTC.
 
+**Android app.** On an Android phone, open the phone page and tap **Get the
+Android app**. Open the downloaded `StudioServer.apk` and allow installing
+from your browser when Android asks. Open **Studio**, tap **Scan the QR code**
+and scan the code under the Phone pill again. The app shows the same page and
+sends a notification when a video is ready, fails, or starts on the GPU. It
+checks about every 15 minutes, and only while the phone can reach this PC (same
+Wi-Fi, or Tailscale). **App settings** at the bottom of the page turns
+notifications off, scans a new code, or forgets this PC. To rebuild the app
+after changing it: `cd phone_app`, then `gradlew.bat assembleDebug`, and copy
+`app\build\outputs\apk\debug\app-debug.apk` to `phone_app\StudioServer.apk`.
+
 **How long Best takes.** On bigbatch, one 5-second clip in Best with the full
 20 steps takes about 73 minutes, so a 44-scene script (about 60 shots) needs
 roughly 3 days for the animation alone. **Faster** (4 steps) is about 5 times

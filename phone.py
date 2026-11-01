@@ -25,6 +25,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 SETTINGS = os.path.join(ROOT, "phone_settings.json")
 PAGE = os.path.join(ROOT, "web", "phone.html")
 ICON = os.path.join(ROOT, "web", "studio.ico")
+APK = os.path.join(ROOT, "phone_app", "StudioServer.apk")   # the Android app (built from phone_app\)
 COOKIE = "studio_phone"
 DEFAULTS = {"enabled": True, "port": 7881, "token": ""}
 
@@ -191,7 +192,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, f.read(), "text/html; charset=utf-8", extra)
             if path == "/api/status":
                 data = _state["status"]() if _state["status"] else {}
+                data["apk"] = os.path.isfile(APK)
                 return self._send(200, json.dumps(data).encode(), "application/json", extra)
+            if path == "/app.apk" and os.path.isfile(APK):
+                with open(APK, "rb") as f:
+                    return self._send(200, f.read(), "application/vnd.android.package-archive",
+                                      {"Content-Disposition": 'attachment; filename="StudioServer.apk"'})
             return self._send(404, b"Not found", "text/plain")
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass

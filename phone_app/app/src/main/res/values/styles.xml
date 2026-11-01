@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="shell">#221E41</color>
+    <style name="StudioTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/shell</item>
+        <item name="android:statusBarColor">@color/shell</item>
+        <item name="android:navigationBarColor">@color/shell</item>
+        <item name="android:colorAccent">#8A6DFF</item>
+        <item name="android:colorPrimary">#221E41</item>
+    </style>
+</resources>
