@@ -210,6 +210,47 @@ async function refreshComfy() {
   comfyTimer = setTimeout(refreshComfy, COMFY.state === "starting" ? 2000 : 10000);
 }
 
+// Phone: a QR code for the view-only progress page (phone.py)
+async function refreshPhone() {
+  let p;
+  try { p = await api("/api/phone"); } catch { return; }
+  const on = p.enabled && p.running;
+  $("#phone-dot").className = `dot ${on ? "on" : ""}`;
+  $("#pp-dot").className = `dot ${on ? "on" : p.enabled ? "off" : ""}`;
+  $("#pp-on").checked = p.enabled;
+  const link = p.home || p.tailscale;
+  $("#pp-qr").innerHTML = on ? p.qr : "";
+  $("#pp-qr").hidden = !on || !p.qr;
+  $("#pp-link").textContent = !p.enabled ? "The phone page is switched off."
+    : !on ? "" : link || "This PC isn't on a network, so a phone can't reach it.";
+  $("#pp-ts").hidden = !on || !p.tailscale || !p.home;
+  $("#pp-qr-ts").innerHTML = p.qr_tailscale || "";
+  $("#pp-link-ts").textContent = p.tailscale || "";
+  $("#pp-error").hidden = !p.error || !p.enabled;
+  $("#pp-error").textContent = p.error || "";
+  $("#pp-new").disabled = !on;
+}
+
+function initPhonePop() {
+  const pill = $("#phone-pill"), pop = $("#phone-pop");
+  const toggle = (open) => {
+    pop.hidden = !open;
+    pill.setAttribute("aria-expanded", open);
+    if (open) { $("#comfy-pop").hidden = true; refreshPhone(); }
+  };
+  pill.addEventListener("click", (e) => { e.stopPropagation(); toggle(pop.hidden); });
+  document.addEventListener("click", (e) => { if (!pop.hidden && !e.target.closest("#phone-wrap")) toggle(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !pop.hidden) toggle(false); });
+  $("#pp-on").addEventListener("change", (e) =>
+    api("/api/phone", { action: e.target.checked ? "on" : "off" }).then(refreshPhone).catch((err) => toast(err.message, "error")));
+  $("#pp-new").addEventListener("click", async () => {
+    try { await api("/api/phone", { action: "new_key" }); toast("New phone link made. Scan the new code.", "ok", 5000); }
+    catch (err) { toast(err.message, "error"); }
+    refreshPhone();
+  });
+  refreshPhone();
+}
+
 function initComfyPop() {
   const pill = $("#comfy-pill"), pop = $("#comfy-pop");
   const toggle = (open) => {
@@ -2653,6 +2694,7 @@ async function init() {
   });
 
   initComfyPop();
+  initPhonePop();
   refreshComfy();
 }
 

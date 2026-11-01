@@ -45,6 +45,19 @@ Studio carries on when you open it again. If a job uses up the cluster's time
 limit (3 days on bigbatch and biggpu), Studio sends it again by itself, up to
 3 times; each new job skips everything already made and carries on.
 
+**On your phone.** Click the **Phone** pill at the top right of Studio and scan
+the QR code with your phone (on the same Wi-Fi as this PC). The page shows the
+cluster queue, the first video's steps and live log, and any video being
+made on this PC, updating every 10 seconds. Add it to your home screen to open
+it like an app: on iPhone, Share → **Add to Home Screen**; on Android, ⋮ →
+**Add to Home screen**. It only shows progress, so nothing can be started or
+cancelled from it, and it only opens with the secret link in the QR code.
+**New link** makes a fresh code and stops old links working. It works while
+Studio Server is open. The first time, Windows may ask whether Python may use
+the network: allow it on **Private networks**. To check from outside your
+home too, install Tailscale (free) on the PC and the phone; Studio then shows
+a second QR code for that. Times in the cluster log are UTC.
+
 **How long Best takes.** On bigbatch, one 5-second clip in Best with the full
 20 steps takes about 73 minutes, so a 44-scene script (about 60 shots) needs
 roughly 3 days for the animation alone. **Faster** (4 steps) is about 5 times

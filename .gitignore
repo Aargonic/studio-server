@@ -12,6 +12,7 @@ cluster/queue.json
 
 # Personal settings and your own presets
 studio_settings.json
+phone_settings.json
 presets/user/
 
 # Python leftovers

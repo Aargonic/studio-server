@@ -856,3 +856,9 @@ button.pill:hover { border-color: var(--line-strong); color: var(--text); }
 .cq-list li { cursor: pointer; }
 .cq-list li.focus { outline: 1px solid var(--line-strong); }
 .cq-bar { position: relative; }
+
+/* ======================================================== phone pop == */
+.phone-qr { margin: 14px auto 4px; width: 220px; background: #fff; border-radius: 16px; padding: 6px; }
+.phone-qr svg { display: block; width: 100%; height: auto; }
+.phone-link { font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; text-align: center; user-select: all; }
+#phone-pop .toggle { padding: 8px 0; font-size: 14px; }

@@ -7,3 +7,4 @@ requests
 Pillow
 rawpy
 pillow-heif
+segno==1.6.6            # QR code for the phone page

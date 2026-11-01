@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#221e41">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Studio">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/icon-192.png">
+<title>Studio Server</title>
+<style>
+:root {
+  --shell: #221e41; --card: #2a264f; --card-hi: #312c5c; --inset: #211d40;
+  --line: rgba(255,255,255,.07); --text: #eceaff; --muted: #9a96c8; --faint: #6f6b9e;
+  --accent: #8a6dff; --grad: linear-gradient(90deg, #8163ff, #ff4f8b);
+  --green: #8fd66b; --amber: #f5b83b; --red: #ff6b7a; --blue: #6d7bff;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--shell); color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
+body { padding: calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 24px); }
+header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+header img { width: 36px; height: 36px; border-radius: 10px; }
+header h1 { font-size: 19px; font-weight: 600; margin: 0; flex: 1; }
+.status { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+.dot.on { background: var(--green); box-shadow: 0 0 8px var(--green); }
+.dot.off { background: var(--red); }
+.dot.wait { background: var(--amber); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+h2 { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+  font-weight: 600; margin: 22px 4px 10px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 16px; margin-bottom: 12px; }
+.card.lead { background: var(--card-hi); }
+.row { display: flex; align-items: flex-start; gap: 10px; }
+.title { flex: 1; font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
+.chip { flex: none; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; padding: 4px 10px;
+  border-radius: 999px; background: var(--inset); color: var(--muted); }
+.chip.running, .chip.finishing { color: #d6ccff; background: rgba(138,109,255,.22); }
+.chip.queued, .chip.sending, .chip.new, .chip.downloading, .chip.waiting { color: #ffe2a8; background: rgba(245,184,59,.16); }
+.chip.done { color: #d9f5c8; background: rgba(143,214,107,.18); }
+.chip.failed { color: #ffc2c9; background: rgba(255,107,122,.18); }
+.big { display: flex; align-items: center; gap: 12px; margin: 14px 0 6px; }
+.bar { flex: 1; height: 10px; border-radius: 999px; background: var(--inset); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--grad); border-radius: inherit; transition: width .6s ease; }
+.pct { font-size: 26px; font-weight: 700; min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+.pct small { font-size: 14px; color: var(--muted); font-weight: 500; }
+.small-bar { height: 6px; margin-top: 10px; }
+.detail { color: var(--text); margin-top: 6px; overflow-wrap: anywhere; }
+.detail.err { color: #ffc2c9; }
+.meta { color: var(--muted); font-size: 13px; margin-top: 6px; }
+.steps { display: flex; gap: 4px; list-style: none; padding: 0; margin: 14px 0 0; }
+.steps li { flex: 1; text-align: center; font-size: 11px; color: var(--faint); padding-top: 8px;
+  border-top: 3px solid var(--inset); }
+.steps li.done { color: var(--muted); border-color: #5f41e6; }
+.steps li.active { color: var(--text); border-color: #ff4f8b; font-weight: 600; }
+details { margin-top: 12px; }
+summary { color: var(--accent); font-size: 14px; cursor: pointer; padding: 6px 0; }
+pre { margin: 6px 0 0; background: var(--inset); border-radius: 12px; padding: 10px; font: 11px/1.5 var(--mono);
+  color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
+.stages { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 6px; }
+.stages li { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--faint); }
+.stages li.active { color: var(--text); }
+.stages li.done { color: var(--muted); }
+.stages li .dot { width: 7px; height: 7px; }
+.stages li.done .dot { background: var(--accent); }
+.empty { text-align: center; color: var(--muted); padding: 36px 16px; }
+.empty b { display: block; color: var(--text); font-size: 17px; margin-bottom: 6px; font-weight: 600; }
+.banner { background: rgba(255,107,122,.14); color: #ffc2c9; border-radius: 14px; padding: 10px 14px;
+  font-size: 13px; margin-bottom: 12px; }
+footer { text-align: center; color: var(--faint); font-size: 12px; margin-top: 18px; }
+button.refresh { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 999px;
+  padding: 6px 12px; font: inherit; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <img src="/icon-192.png" alt="">
+  <h1>Studio Server</h1>
+  <div class="status"><i class="dot wait" id="live-dot"></i><span id="live-text">Connecting…</span></div>
+</header>
+<div class="banner" id="banner" hidden></div>
+<main id="main"></main>
+<footer><button class="refresh" id="refresh" type="button">Refresh</button>
+  <div style="margin-top:8px">Updates every 10 seconds · view only</div></footer>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const LABEL = { new: "Waiting", sending: "Sending", queued: "Queued", running: "On the GPU",
+  downloading: "Downloading", waiting: "Next here", finishing: "Finishing", done: "Done",
+  failed: "Failed", cancelled: "Cancelled" };
+const STEPS = [["Send", ["new", "sending"]], ["Queue", ["queued"]], ["GPU", ["running"]],
+  ["Download", ["downloading"]], ["Finish", ["waiting", "finishing"]]];
+const ACTIVE = (x) => !["done", "failed", "cancelled"].includes(x.state);
+let lastOk = 0, logOpen = false;
+
+const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function dur(sec) {
+  if (sec == null || sec < 0) return "";
+  const m = Math.round(sec / 60);
+  if (m < 1) return "under a minute";
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  return h < 48 ? `${h} h ${m % 60} min` : `${Math.floor(h / 24)} days ${h % 24} h`;
+}
+const since = (t, now) => (t ? dur(now - t) : "");
+
+function leadCard(it, now) {
+  const idx = STEPS.findIndex(([, st]) => st.includes(it.state));
+  const pct = Math.round((it.progress || 0) * 100);
+  const phase = { sending: it.started, queued: it.submitted, running: it.running_since }[it.state];
+  const meta = [it.job_id ? `Slurm job ${it.job_id}` : "", it.partition,
+    it.scenes ? `${it.scenes} scenes${it.shots ? `, ${it.shots} shots` : ""}` : "",
+    phase ? `this step ${since(phase, now)}` : "", it.continues ? `re-sent ${it.continues}×` : ""].filter(Boolean);
+  const detail = it.state === "failed" && it.error ? `${it.detail}: ${it.error}` : it.detail;
+  return `<div class="card lead">
+    <div class="row"><div class="title">${esc(it.title)}</div><span class="chip ${it.state}">${LABEL[it.state] || esc(it.state)}</span></div>
+    <ol class="steps">${STEPS.map(([n], k) => `<li class="${it.state === "done" || k < idx ? "done" : k === idx ? "active" : ""}">${n}</li>`).join("")}</ol>
+    <div class="big"><div class="bar"><i style="width:${pct}%"></i></div><div class="pct">${pct}<small>%</small></div></div>
+    <div class="detail ${it.state === "failed" ? "err" : ""}">${esc(detail)}</div>
+    <div class="meta">${esc(meta.join(" · "))}</div>
+    ${it.tail && it.tail.length ? `<details ${logOpen ? "open" : ""} id="log"><summary>Live log</summary><pre>${esc(it.tail.join("\n"))}</pre></details>` : ""}
+  </div>`;
+}
+
+function rowCard(it, now) {
+  const pct = Math.round((it.progress || 0) * 100);
+  const detail = it.state === "failed" && it.error ? `${it.detail}: ${it.error}` : it.detail;
+  const when = it.state === "done" ? `finished ${since(it.updated, now)} ago` : `added ${since(it.added, now)} ago`;
+  return `<div class="card">
+    <div class="row"><div class="title">${esc(it.title)}</div><span class="chip ${it.state}">${LABEL[it.state] || esc(it.state)}</span></div>
+    <div class="detail ${it.state === "failed" ? "err" : ""}">${esc(detail)}</div>
+    ${["running", "finishing"].includes(it.state) ? `<div class="bar small-bar"><i style="width:${pct}%"></i></div>` : ""}
+    <div class="meta">${esc([it.job_id ? `job ${it.job_id}` : "", when].filter(Boolean).join(" · "))}</div>
+  </div>`;
+}
+
+function localCard(j) {
+  const pct = Math.round((j.progress || 0) * 100);
+  const state = j.status === "running" ? (j.paused ? "Paused" : "Making") : j.status === "done" ? "Done" : j.status === "error" ? "Failed" : "Stopped";
+  const cls = j.status === "running" ? "running" : j.status === "done" ? "done" : "failed";
+  const eta = j.status === "running" && j.eta ? `about ${dur(j.eta)} left · ` : "";
+  return `<div class="card lead">
+    <div class="row"><div class="title">${esc(j.title)}</div><span class="chip ${cls}">${state}</span></div>
+    <div class="big"><div class="bar"><i style="width:${pct}%"></i></div><div class="pct">${pct}<small>%</small></div></div>
+    <div class="detail ${j.error ? "err" : ""}">${esc(j.error || j.detail)}</div>
+    <div class="meta">${esc(eta)}working for ${esc(dur(j.elapsed))}</div>
+    <ul class="stages">${j.stages.map((s) => `<li class="${s.state}"><i class="dot ${s.state === "active" ? "wait" : ""}"></i>${esc(s.label)}${s.state === "active" && s.progress ? ` · ${Math.round(s.progress * 100)}%` : ""}</li>`).join("")}</ul>
+  </div>`;
+}
+
+function render(d) {
+  const now = d.time;
+  const q = d.queue || [];                      // newest first
+  const lead = [...q].reverse().find(ACTIVE);   // oldest video still going
+  let html = "";
+  if (d.jobs && d.jobs.length) html += `<h2>On this PC</h2>` + d.jobs.map(localCard).join("");
+  if (q.length) {
+    html += `<h2>Cluster queue</h2>`;
+    if (lead) html += leadCard(lead, now);
+    html += q.filter((x) => x !== lead).map((x) => rowCard(x, now)).join("");
+  }
+  if (!html) html = `<div class="empty"><b>Nothing running</b>Videos you send from Studio will show up here.</div>`;
+  $("#main").innerHTML = html;
+  const log = $("#log");
+  if (log) {
+    log.addEventListener("toggle", () => (logOpen = log.open));
+    const pre = log.querySelector("pre"); pre.scrollTop = pre.scrollHeight;
+  }
+  const b = $("#banner");
+  b.hidden = d.connected !== false;
+  b.textContent = "Studio isn't connected to the cluster. Open Studio on your PC to check.";
+}
+
+async function load() {
+  try {
+    const r = await fetch("/api/status", { cache: "no-store", credentials: "same-origin" });
+    if (r.status === 403) { location.reload(); return; }
+    if (!r.ok) throw new Error(r.status);
+    render(await r.json());
+    lastOk = Date.now();
+    $("#live-dot").className = "dot on";
+    $("#live-text").textContent = "Live";
+  } catch (e) {
+    $("#live-dot").className = "dot off";
+    $("#live-text").textContent = lastOk ? `No contact for ${dur((Date.now() - lastOk) / 1000)}` : "Can't reach Studio";
+    if (!lastOk) $("#main").innerHTML = `<div class="empty"><b>Can't reach Studio</b>Make sure Studio Server is open on your PC and your phone is on the same Wi-Fi.</div>`;
+  }
+}
+// (The key stays in the address: iPhones give home-screen apps their own cookies,
+// so the saved icon needs the key in its link.)
+$("#refresh").addEventListener("click", load);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+load();
+setInterval(() => { if (!document.hidden) load(); }, 10000);
+</script>
+</body>
+</html>

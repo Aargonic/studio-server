@@ -45,6 +45,7 @@ import cluster
 import cluster_queue
 import thumbnail_tools as tt
 import comfy_launcher
+import phone
 import onscreen
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -437,6 +438,53 @@ def start_cluster_finish(project_id: str, opts: dict) -> Job:
 
 def api_cluster_queue(_body=None):
     return {"items": cluster_queue.items(), "connected": cluster.state()["connected"]}
+
+
+def phone_status() -> dict:
+    """What the phone page shows: the cluster queue and any video being made here."""
+    queue = []
+    for it in cluster_queue.items():
+        on_gpu = it["state"] in ("running", "queued") and it.get("cluster_tail")
+        row = {k: it.get(k) for k in ("id", "title", "state", "progress", "detail", "error", "job_id",
+                                      "partition", "scenes", "shots", "quality", "added", "started",
+                                      "submitted", "running_since", "updated", "continues")}
+        row["tail"] = [l[:200] for l in ((it.get("cluster_tail") if on_gpu else it.get("log")) or [])[-12:]]
+        row["final"] = os.path.basename(it["final"]) if it.get("final") else None
+        queue.append(row)
+    with JOBS_LOCK:
+        jobs = [j for j in JOBS.values() if j.kind == "generate"]
+    local = []
+    for j in jobs:
+        if j.status != "running" and (j.finished or 0) < time.time() - 6 * 3600:
+            continue
+        d = j.to_dict()
+        pid = j.proc_holder.get("project_id") or ""
+        local.append({
+            "id": d["id"], "title": re.sub(r"_\d{8}-\d{6}$", "", pid).replace("_", " ") or "Video",
+            "status": d["status"], "progress": d["progress"], "detail": d["detail"], "error": d["error"],
+            "elapsed": d["elapsed"], "eta": d["eta"], "paused": d["paused"],
+            "stages": [{"label": x["label"], "state": x["state"], "progress": round(x["progress"], 3)}
+                       for x in d["stages"]]})
+    return {"time": time.time(), "connected": cluster.state()["connected"], "queue": queue, "jobs": local}
+
+
+def api_phone(_body=None):
+    info = phone.links()
+    main_link = info["home"] or info["tailscale"]
+    info["qr"] = phone.qr_svg(main_link) if main_link and info["running"] else ""
+    info["qr_tailscale"] = phone.qr_svg(info["tailscale"]) if info["tailscale"] and info["running"] else ""
+    return info
+
+
+def api_phone_action(body):
+    action = body.get("action")
+    if action in ("on", "off"):
+        phone.set_enabled(action == "on")
+    elif action == "new_key":
+        phone.new_key()
+    else:
+        raise ValueError("Unknown action.")
+    return api_phone()
 
 
 def api_cluster_queue_action(body):
@@ -1850,6 +1898,7 @@ POST_ROUTES = {
     "/api/server/pack": api_server_pack,
     "/api/cluster/state": api_cluster_state,
     "/api/cluster/queue": api_cluster_queue_action,
+    "/api/phone": api_phone_action,
     "/api/cluster/save": api_cluster_save,
     "/api/cluster/connect": api_cluster_connect,
     "/api/cluster/test": api_cluster_test,
@@ -1983,6 +2032,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(api_cluster_state())
             if path == "/api/cluster/queue":
                 return self.send_json(api_cluster_queue())
+            if path == "/api/phone":
+                return self.send_json(api_phone())
             if path == "/api/projects":
                 return self.send_json(api_projects())
             if path == "/api/music":
@@ -2087,6 +2138,7 @@ def create_server(preferred_port: int = 7860):
         comfy_launcher.autostart(COMFYUI_URL)   # starts ComfyUI if it isn't running yet
     # Cluster queue: keeps checking the cluster and finishing videos as they come back
     cluster_queue.start(PROJECTS, start_cluster_finish, JOBS, cancel_job)
+    phone.start(phone_status)      # view-only progress page for your phone (port 7881)
     return server, f"http://127.0.0.1:{port}"
 
 
@@ -2098,6 +2150,7 @@ def generation_running() -> bool:
 def shutdown(server):
     """Stop every running job (and anything they started), then the server."""
     cluster_queue.stop()      # a video being finished picks up again next time
+    phone.stop()
     with JOBS_LOCK:
         jobs = list(JOBS.values())
     for job in jobs:

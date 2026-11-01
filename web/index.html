@@ -66,6 +66,27 @@
         <p class="sub" id="page-sub">Turn a script into a narrated video</p>
       </div>
       <div class="top-right">
+        <div class="comfy-wrap" id="phone-wrap">
+          <button class="pill" id="phone-pill" type="button" aria-haspopup="dialog" aria-expanded="false" title="Check progress on your phone"><i class="dot" id="phone-dot"></i><span>Phone</span></button>
+          <div class="comfy-pop" id="phone-pop" hidden role="dialog" aria-label="Phone">
+            <div class="cp-head"><i class="dot" id="pp-dot"></i><strong>Check progress on your phone</strong></div>
+            <p class="cp-detail">Scan this with your phone's camera while it's on the same Wi-Fi as this PC. Then add the page to your home screen to open it like an app: on iPhone, Share → <b>Add to Home Screen</b>; on Android, ⋮ → <b>Add to Home screen</b>.</p>
+            <div class="phone-qr" id="pp-qr"></div>
+            <p class="cp-detail phone-link" id="pp-link"></p>
+            <div id="pp-ts" hidden>
+              <p class="cp-detail"><b>Away from home</b> (through Tailscale):</p>
+              <div class="phone-qr" id="pp-qr-ts"></div>
+              <p class="cp-detail phone-link" id="pp-link-ts"></p>
+            </div>
+            <p class="cp-detail">It only shows progress: nothing can be started or cancelled from the phone. The page works while Studio Server is open.</p>
+            <pre class="cp-error" id="pp-error" hidden></pre>
+            <label class="toggle"><span class="tl">Phone page on<small>Off: phones can't connect at all.</small></span><input type="checkbox" id="pp-on"><span class="sw"></span></label>
+            <div class="btn-row" style="margin-top:8px">
+              <button class="btn ghost" id="pp-new" type="button">New link</button>
+            </div>
+            <span class="hint">New link: old links and home-screen icons stop working, for example after sharing a screenshot of this code.</span>
+          </div>
+        </div>
         <div class="comfy-wrap">
           <button class="pill" id="comfy-pill" type="button" aria-haspopup="dialog" aria-expanded="false" title="ComfyUI makes the AI visuals"><i class="dot" id="comfy-dot"></i><span id="comfy-text">Checking ComfyUI…</span></button>
           <div class="comfy-pop" id="comfy-pop" hidden role="dialog" aria-label="ComfyUI">

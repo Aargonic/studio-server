@@ -11,6 +11,8 @@ made on a Slurm GPU cluster, everything else is finished on this PC.
 - `cluster.py` — SSH/SCP to the cluster (key in `cluster\id_ed25519`, settings in `cluster\cluster.json`).
 - `cluster_queue.py` — the cluster queue: one Slurm job per video, state saved in `cluster\queue.json`,
   downloads results and finishes videos locally one at a time. Survives Studio restarts.
+- `phone.py` + `web\phone.html` — view-only phone progress page on port 7881 (all interfaces), secret key in
+  `phone_settings.json` (gitignored); data from `app.phone_status()`. Must stay read-only: GET only.
 - `server_pack.py` — builds the per-project job zip (`projects\<p>\server\studio_<p>.zip`).
 - `server_files\` — what runs ON the cluster: `studio_job.sbatch`, `run_server.sh`,
   `studio_server_run.py` (ComfyUI runner, skips finished scenes), `studio_quality.py` ("Best" mode:
