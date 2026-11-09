@@ -61,7 +61,12 @@ Return ONLY JSON, no other text, in exactly this shape:
 {"setting": "...", "era": "...", "palette": "...", "lighting": "...",
  "characters": [{"name": "...", "look": "age, build, face, hair, clothing - concrete and visual"}],
  "places": [{"name": "...", "look": "concrete visual description"}],
- "recurring_objects": [{"name": "...", "look": "..."}]}
+ "recurring_objects": [{"name": "...", "look": "..."}],
+ "subjects": [{"name": "...", "look": "..."}]}
+"subjects" lists EVERY distinct thing, place or idea the narration talks about, in script order (for a film
+about solar power: the Sun in space, sunlight reaching Earth, silicon crystal, electrons, a solar cell, an
+inverter, household appliances, the power grid, a home battery, a house at night...), each with a concrete look,
+so the film can show each one when it's mentioned instead of repeating one subject.
 Keep every description concrete and visual (what a camera would see). Never include any written words,
 signs, captions or lettering. If the script has no people, use an empty list."""
 
@@ -77,9 +82,31 @@ For each shot write:
   numbers or logos - describe objects that carry writing as blank or blurred.
 - "motion": one or two sentences for the video model: what moves in the frame and the camera move
   (slow push-in, gentle pan left, handheld drift, static tripod, slow crane up...). Keep motion natural and subtle.
+- "subject": 2-5 words naming the main thing in the shot (e.g. "inverter on garage wall").
+VARIETY - this matters most: show what THIS scene's narration is about. If it mentions an inverter, show the
+inverter; appliances, show appliances; night, show a home at night. You also get the subjects of the most recent
+shots: do NOT repeat a recent subject or composition unless this narration is clearly about it again, and
+then change the angle, scale and setting. A film that keeps showing the same object is boring.
 Also write "sfx": one sentence describing the ambience / sound effects of this scene (no music, no voices),
 e.g. "Creaking wooden hull and rigging in strong wind, waves slapping the bow, distant gulls".
-Return ONLY JSON, no other text: {"shots": [{"image": "...", "motion": "..."}], "sfx": "..."}"""
+Return ONLY JSON, no other text:
+{"shots": [{"kind": "ai", "subject": "...", "image": "...", "motion": "..."}], "sfx": "..."}"""
+
+# Extra rules when the film may mix in diagrams and stock footage (added to the user message)
+MIX_DIAGRAM = """Each shot has a "kind". Use "diagram" when the narration EXPLAINS how something works (a process,
+a mechanism, a cycle, layers, or a striking number) - an animated diagram explains it better than any picture.
+A diagram shot needs "diagram": {"type": one of "flow" (2-5 steps in a row), "cycle" (3-5 steps in a loop),
+"particles" (light freeing electrons in a material; 2-3 labels: light, material, result), "layers" (a stack,
+top to bottom), "stat" (one big number), "labels": [short words, max 3 words each], "title": optional short title,
+for stat: "value": "10,000x", "text": "one short line"}. Diagram labels are the ONLY place words may appear.
+Use at most one diagram shot per scene and not in two scenes in a row. A diagram shot still needs "subject"
+and may leave "image" and "motion" empty."""
+MIX_STOCK = """Use "kind": "stock" for an everyday real-world object or place that stock footage shows better than AI
+(household appliances, an inverter, power lines, a fridge, a city street) and add "stock_query": 2-4 plain
+English search words (e.g. "solar inverter installation"). Never make every shot of a scene "stock"."""
+MIX_AI_ONLY = 'Every shot has "kind": "ai".'
+
+KINDS = ("ai", "diagram", "stock")
 
 
 def _h(*parts) -> str:
@@ -222,6 +249,33 @@ def sfx_graph(prompt: str, seconds: float, seed: int, prefix: str) -> dict:
 
 # --------------------------------------------------------------- the run --
 
+def _tidy_shot(x: dict, mix: dict, narration: str) -> dict:
+    """Keeps only shot kinds this film allows, with what each needs."""
+    kind = str(x.get("kind") or "ai").lower()
+    if kind not in KINDS or (kind == "diagram" and not mix.get("diagrams")) or (kind == "stock" and not mix.get("stock")):
+        kind = "ai"
+    out = {"kind": kind, "subject": str(x.get("subject") or "")[:80],
+           "image": str(x.get("image") or ""), "motion": str(x.get("motion") or "")}
+    if kind == "diagram":
+        d = x.get("diagram") if isinstance(x.get("diagram"), dict) else {}
+        if d.get("type") not in ("flow", "cycle", "particles", "layers", "stat"):
+            kind = out["kind"] = "ai"
+        else:
+            out["diagram"] = {"type": d["type"], "labels": [str(v)[:30] for v in (d.get("labels") or [])][:6],
+                              **{k: str(d[k])[:70] for k in ("title", "value", "text") if d.get(k)}}
+    if kind == "stock":
+        q = str(x.get("stock_query") or out["subject"]).strip()
+        if not q:
+            kind = out["kind"] = "ai"
+        else:
+            out["stock_query"] = q[:60]
+    if kind == "ai" and not out["image"]:
+        out["image"] = out["subject"] or narration
+    if kind == "ai" and not out["motion"]:
+        out["motion"] = "slow cinematic push-in, subtle natural motion"
+    return out
+
+
 def run(server, settings, results, timeout, log) -> int:
     t_all = time.time()
     scenes = settings["scenes"]
@@ -301,14 +355,20 @@ def run(server, settings, results, timeout, log) -> int:
         remember("bible", hb)
     step("visual bible written")
 
+    mix = settings.get("mix") or {}
+    rules = "\n".join([MIX_DIAGRAM] * bool(mix.get("diagrams")) + [MIX_STOCK] * bool(mix.get("stock"))) or MIX_AI_ONLY
+    recent = []                 # subjects of the latest shots, so the next scene shows something else
     plans = {}
     for k, s in enumerate(scenes):
         i, n = s["index"], int(s.get("shots") or 1)
         path = os.path.join(results, "plan", f"scene_{i:03d}.json")
         prev = scenes[k - 1]["text"] if k > 0 else ""
         nxt = scenes[k + 1]["text"] if k + 1 < len(scenes) else ""
-        hp = _h(hb, s["text"], prev, nxt, n, style, json.dumps(bible, sort_keys=True))
+        hp_v1 = _h(hb, s["text"], prev, nxt, n, style, json.dumps(bible, sort_keys=True))
+        hp = _h(hp_v1, "plan-v2", rules, recent[-6:]) if mix else hp_v1
         plan = None
+        if fresh(f"plan/{i}", hp_v1, path):     # planned by an earlier version: keep it, don't redo the film
+            hp = hp_v1
         if fresh(f"plan/{i}", hp, path):
             with open(path, encoding="utf-8") as f:
                 plan = json.load(f)
@@ -316,7 +376,9 @@ def run(server, settings, results, timeout, log) -> int:
             user = (f"Visual bible:\n{json.dumps(bible, ensure_ascii=False)}\n\n"
                     f"Visual style: {style or 'cinematic documentary, photorealistic'}\n\n"
                     f"Previous scene: {prev or '(start of film)'}\nTHIS SCENE: {s['text']}\n"
-                    f"Next scene: {nxt or '(end of film)'}\n\nNumber of shots: {n}")
+                    f"Next scene: {nxt or '(end of film)'}\n\n"
+                    f"Subjects of the most recent shots (don't repeat them): {'; '.join(recent[-6:]) or '(none yet)'}\n\n"
+                    f"{rules}\n\nNumber of shots: {n}")
             for attempt in range(2):
                 out, err = R.run_prompt(server, llm_graph(SHOT_SYSTEM, user, _seed("plan", hp, attempt)), timeout)
                 plan = _json_from(R.output_text(out) if out else "")
@@ -330,12 +392,22 @@ def run(server, settings, results, timeout, log) -> int:
                 [{"image": s["text"], "motion": "slow cinematic push-in"}]
             while len(shots) < n:
                 shots.append(dict(shots[-1], motion=(shots[-1].get("motion", "") + ", different angle").strip(", ")))
-            plan = {"shots": shots, "sfx": str(plan.get("sfx") or "quiet natural ambience")}
+            plan = {"shots": [_tidy_shot(x, mix, s["text"]) for x in shots],
+                    "sfx": str(plan.get("sfx") or "quiet natural ambience")}
+            if all(x["kind"] == "stock" for x in plan["shots"]):      # stock search can fail: keep one AI shot
+                plan["shots"][0]["kind"] = "ai"
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(plan, f, indent=1, ensure_ascii=False)
             remember(f"plan/{i}", hp)
         plans[i] = plan
-        step(f"scene {i + 1} planned ({len(plan['shots'])} shot(s))")
+        recent += [str(x.get("subject") or x.get("image", "")[:60]) for x in plan["shots"]]
+        kinds = [x.get("kind", "ai") for x in plan["shots"]]
+        extra = "" if set(kinds) <= {"ai"} else " - " + ", ".join(kinds)
+        step(f"scene {i + 1} planned ({len(plan['shots'])} shot(s){extra})")
+
+    if settings.get("plan_only"):        # tests: just the shot plan
+        log(f"Plan only: {sum(len(p['shots']) for p in plans.values())} shot(s) planned")
+        return 0
 
     # 2. Stills --------------------------------------------------------------
     stills = {}
@@ -343,6 +415,9 @@ def run(server, settings, results, timeout, log) -> int:
         i = s["index"]
         for j, shot in enumerate(plans[i]["shots"]):
             stem = f"scene_{i:03d}_s{j}"
+            if shot.get("kind", "ai") != "ai":
+                step(f"scene {i + 1} shot {j + 1}: {shot['kind']} - made on your PC")
+                continue
             prompt = f"{shot['image'].strip()} {('Style: ' + style) if style else ''}".strip()
             hs = _h(prompt, fast, M["img_unet"])
             path = find(os.path.join(results, "stills"), stem, (".png", ".jpg", ".webp"))
@@ -367,7 +442,8 @@ def run(server, settings, results, timeout, log) -> int:
         for j, shot in enumerate(plans[i]["shots"]):
             stem = f"scene_{i:03d}_s{j}"
             if stem not in stills:
-                step(f"scene {i + 1} shot {j + 1}: skipped (no still)")
+                step(f"scene {i + 1} shot {j + 1}: " +
+                     ("made on your PC" if shot.get("kind", "ai") != "ai" else "skipped (no still)"))
                 continue
             still, hs = stills[stem]
             motion = f"{shot.get('motion', '')} {shot['image'][:400]}".strip()
@@ -420,6 +496,9 @@ def run(server, settings, results, timeout, log) -> int:
     for n_ in p.get("notes", []):
         log(f"Note: {n_}")
     ek = enhance.key_for(p)
+    pc_shots = sum(1 for pl in plans.values() for x in pl["shots"] if x.get("kind", "ai") != "ai")
+    for _ in range(pc_shots):
+        step("diagram/stock shot: nothing to upscale")
     for stem, (raw, hv) in sorted(raws.items()):
         final = find(results, stem, R.VIDEO_EXTS)
         he = _h(hv, ek)
@@ -497,6 +576,7 @@ def run(server, settings, results, timeout, log) -> int:
                                                    "failed": sorted(set(failed))}))
     os.replace(zpath + ".part", zpath)
     log(f"Done in {(time.time() - t_all) / 60:.1f} min. "
-        f"{len(raws)} of {total_shots} shot(s) made{', some failed' if failed else ''}.")
+        f"{len(raws)} of {total_shots - pc_shots} AI shot(s) made{', some failed' if failed else ''}"
+        f"{f' ({pc_shots} diagram/stock shot(s) are made on your PC)' if pc_shots else ''}.")
     log(f"Download this file with WinSCP:  {zpath}")
     return 0 if not failed else 3

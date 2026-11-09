@@ -551,6 +551,7 @@ async function startGeneration() {
       music_track: MUSIC.mode === "one" ? $("#gen-music-track").value : null,
       captions: $("#gen-captions").checked,
       subtitles: $("#gen-subtitles").checked,
+      mix: GEN.visuals === "server" && QL.quality === "best" && $("#cl-mix").checked,
       pexels_key: $("#gen-key").value.trim(),
     });
     if (r.queued) {
@@ -795,6 +796,11 @@ function applyClusterQuality() {
   pickSeg("#cl-sfx", "x", QL.sfx);
   $("#cl-speed-group").hidden = !best;
   $("#cl-sfx-group").hidden = !best;
+  $("#cl-mix-row").hidden = !best;
+  $("#cl-mix-hint").textContent = "The planner uses animated diagrams for how-it-works moments"
+    + (INFO.pexels_key_set ? ", and stock footage for everyday things"
+      : " (and stock footage too, once a Pexels key is entered under Stock photos)")
+    + ". Those shots are made on this PC, which saves GPU time.";
   $("#cl-quality-hint").textContent = QL_HINT[QL.quality] +
     (best && QL.speed === "fast" ? " Faster uses 4-step Lightning versions: about 5x quicker, a bit less detail." : "");
   if (GEN.visuals === "server") {
@@ -815,6 +821,9 @@ function initClusterQuality() {
     QL.speed = b.dataset.s; store("studio.clSpeed", QL.speed); applyClusterQuality(); }));
   $$("#cl-sfx button").forEach((b) => b.addEventListener("click", () => {
     QL.sfx = b.dataset.x; store("studio.clSfx", QL.sfx); applyClusterQuality(); }));
+  const mix = $("#cl-mix");
+  mix.checked = recall("studio.clMix") !== "0";
+  mix.addEventListener("change", () => store("studio.clMix", mix.checked ? "1" : "0"));
   applyClusterQuality();
 }
 

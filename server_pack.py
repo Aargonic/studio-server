@@ -154,7 +154,8 @@ QUALITY_SHOT_SECONDS = 7.0      # a 5 s clip covers up to ~7 s of narration; lon
 
 
 def make_quality_pack(project_dir: str, style: str, upscale: str = "best", smooth: bool = True,
-                      speed: str = "full", sfx: bool = True, resolution: str = "1080p") -> dict:
+                      speed: str = "full", sfx: bool = True, resolution: str = "1080p",
+                      mix: dict = None) -> dict:
     """Job zip for the cluster's "Best quality" pipeline (see server_files/studio_quality.py):
     the scene texts go in, the cluster plans, draws, animates, upscales and adds sound."""
     import math
@@ -185,6 +186,8 @@ def make_quality_pack(project_dir: str, style: str, upscale: str = "best", smoot
                 "style": style, "style_text": style_text, "speed": speed, "upscale": upscale,
                 "smooth": bool(smooth), "sfx": bool(sfx), "resolution": resolution,
                 "clip_frames": 81, "fps": 16, "scenes": scenes}
+    if mix and any(mix.values()):       # diagrams / stock shots allowed (left out otherwise: same job as before)
+        settings["mix"] = {k: bool(v) for k, v in mix.items()}
     sig = hashlib.sha1(json.dumps({k: v for k, v in settings.items() if k != "pack_id"},
                                   sort_keys=True).encode("utf-8")).hexdigest()[:20]
     sys_path_added = False

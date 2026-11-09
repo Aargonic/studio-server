@@ -832,8 +832,8 @@ def run_generation(job: Job, project_dir: str, opts: dict):
         cmd += ["--music-track", opts["music_track"]]
 
     env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
-    if opts.get("pexels_key"):
-        env["PEXELS_API_KEY"] = opts["pexels_key"]
+    if opts.get("pexels_key") or comfy_launcher.load_settings().get("pexels_key"):
+        env["PEXELS_API_KEY"] = opts.get("pexels_key") or comfy_launcher.load_settings()["pexels_key"]
     if opts.get("pixabay_key"):
         env["PIXABAY_API_KEY"] = opts["pixabay_key"]
 
@@ -1019,7 +1019,7 @@ def api_info(_body):
         "styles": styles.styles_for_ui(),
         "moods": [{"key": k, "label": v[0]} for k, v in music.MOODS.items()],
         "music_exts": list(music.MUSIC_EXTS), "music_folder": MUSIC_DIR,
-        "pexels_key_set": bool(os.environ.get("PEXELS_API_KEY")),
+        "pexels_key_set": bool(os.environ.get("PEXELS_API_KEY") or comfy_launcher.load_settings().get("pexels_key")),
         "saved_images": SAVED_IMAGES, "saved_videos": SAVED_VIDEOS, "projects": PROJECTS,
         "saved_thumbs": SAVED_THUMBS,
     }
@@ -1296,7 +1296,10 @@ def api_generate(body):
     if resolution not in ("1080p", "4k"):
         raise UserError("Unknown output size.")
     crossfade = 0.5 if body.get("crossfade", True) else 0.0
-    pexels = (body.get("pexels_key") or "").strip() or os.environ.get("PEXELS_API_KEY", "")
+    pexels = (body.get("pexels_key") or "").strip() or os.environ.get("PEXELS_API_KEY", "")         or comfy_launcher.load_settings().get("pexels_key", "")
+    if (body.get("pexels_key") or "").strip():   # remembered for stock shots in queued videos
+        comfy_launcher.save_settings(pexels_key=body["pexels_key"].strip())
+    mix = bool(body.get("mix", True))
     if visuals == "ai":
         if workflow not in list_workflows():
             raise UserError("No ComfyUI workflow selected. Export your Wan workflow from "
@@ -1372,6 +1375,7 @@ def api_generate(body):
             "clip_frames": clip_frames, "smooth": smooth, "crossfade": crossfade,
             "upscale": upscale, "resolution": resolution, "auto_cluster": auto_cluster,
             "grade": grade, "grain": grain, "quality": quality, "speed": speed,
+            "mix_diagrams": mix, "mix_stock": mix and bool(pexels),
             "sfx": sfx_level != "off", "sfx_level": sfx_level,
             "pixabay_key": (body.get("pixabay_key") or "").strip()}
     if auto_cluster:

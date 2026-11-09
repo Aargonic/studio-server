@@ -24,7 +24,7 @@ Usage:
     python pipeline.py my_script.txt --music one --music-track "Calm Piano.mp3"
     python pipeline.py my_script.txt --music off
 
-Music: put your songs in the music\ folder (or use Studio's Music library).
+Music: put your songs in the music folder (or use Studio's Music library).
 Music cues in the script ([MUSIC: tense strings], "Cinematic music playing."
 and so on) are saved next to the clean script as <script>.music.json by
 Studio / prepare_script.py and are followed automatically.
@@ -34,6 +34,7 @@ import os
 
 from tts_kokoro import generate_narration
 from assemble_video import assemble, write_srt
+import pc_shots
 from fetch_media import fetch_all
 import music
 import onscreen
@@ -92,6 +93,15 @@ def run(script_path: str, out_root: str = "output", media_dir: str = "media",
     print("=== Generating narration ===")
     tts_result = generate_narration(script_path, audio_dir, voice=voice,
                                     pauses=music_plan["pauses"])
+
+    # Diagram and stock shots the cluster's planner left for this PC (Best quality)
+    if os.path.isdir(pc_shots.plan_dir_for(media_dir)):
+        made = pc_shots.fill(media_dir, tts_result["scene_durations"],
+                             pexels_api_key or os.environ.get("PEXELS_API_KEY"),
+                             pixabay_api_key or os.environ.get("PIXABAY_API_KEY"))
+        if made["diagram"] or made["stock"] or made["failed"]:
+            missed = f", {made['failed']} not made" if made["failed"] else ""
+            print(f"[PC shots] {made['diagram']} diagram(s), {made['stock']} stock clip(s){missed}")
 
     captions = []
     if captions_on or subtitles:

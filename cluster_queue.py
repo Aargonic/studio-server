@@ -84,7 +84,9 @@ def _make_pack(project_dir: str, opts: dict) -> dict:
     if opts.get("quality") == "best":
         return server_pack.make_quality_pack(project_dir, opts["style"], opts.get("upscale", "best"),
                                              opts.get("smooth", True), opts.get("speed", "full"),
-                                             opts.get("sfx", True), opts.get("resolution", "1080p"))
+                                             opts.get("sfx", True), opts.get("resolution", "1080p"),
+                                             {"diagrams": opts.get("mix_diagrams", False),
+                                              "stock": opts.get("mix_stock", False)})
     return server_pack.make_pack(project_dir, opts["workflow_path"], opts["style"], opts["clip_frames"],
                                  opts.get("upscale", "off"), opts.get("smooth", True))
 
