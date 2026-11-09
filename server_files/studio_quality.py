@@ -63,10 +63,10 @@ Return ONLY JSON, no other text, in exactly this shape:
  "places": [{"name": "...", "look": "concrete visual description"}],
  "recurring_objects": [{"name": "...", "look": "..."}],
  "subjects": [{"name": "...", "look": "..."}]}
-"subjects" lists EVERY distinct thing, place or idea the narration talks about, in script order (for a film
-about solar power: the Sun in space, sunlight reaching Earth, silicon crystal, electrons, a solar cell, an
-inverter, household appliances, the power grid, a home battery, a house at night...), each with a concrete look,
-so the film can show each one when it's mentioned instead of repeating one subject.
+"subjects" lists the distinct things, places or ideas the narration talks about, in script order (for a film
+about solar power: the Sun in space, silicon crystal, electrons, an inverter, household appliances, the power
+grid, a home battery, a house at night...): at most 16, each "look" at most 15 words. Keep the whole answer
+short, so the film can show each subject when it's mentioned instead of repeating one.
 Keep every description concrete and visual (what a camera would see). Never include any written words,
 signs, captions or lettering. If the script has no people, use an empty list."""
 
@@ -84,29 +84,32 @@ For each shot write:
   (slow push-in, gentle pan left, handheld drift, static tripod, slow crane up...). Keep motion natural and subtle.
 - "subject": 2-5 words naming the main thing in the shot (e.g. "inverter on garage wall").
 VARIETY - this matters most: show what THIS scene's narration is about. If it mentions an inverter, show the
-inverter; appliances, show appliances; night, show a home at night. You also get the subjects of the most recent
-shots: do NOT repeat a recent subject or composition unless this narration is clearly about it again, and
-then change the angle, scale and setting. A film that keeps showing the same object is boring.
+inverter; appliances, show appliances; night, show a home at night. When a scene has several shots, each shot
+shows a DIFFERENT subject or a clearly different view (e.g. the appliance, then the hand switching it on, then
+the house). You also get the subjects of the most recent shots and the ones already overused: do NOT repeat
+them unless this narration is clearly about them again, and then change the angle, scale and setting.
 Also write "sfx": one sentence describing the ambience / sound effects of this scene (no music, no voices),
 e.g. "Creaking wooden hull and rigging in strong wind, waves slapping the bow, distant gulls".
 Return ONLY JSON, no other text:
-{"shots": [{"kind": "ai", "subject": "...", "image": "...", "motion": "..."}], "sfx": "..."}"""
+{"shots": [{"subject": "...", "image": "...", "motion": "..."}], "sfx": "..."}"""
 
 # Extra rules when the film may mix in diagrams and stock footage (added to the user message)
-MIX_DIAGRAM = """Each shot has a "kind". Use "diagram" when the narration EXPLAINS how something works (a process,
-a mechanism, a cycle, layers, or a striking number) - an animated diagram explains it better than any picture.
-A diagram shot needs "diagram": {"type": one of "flow" (2-5 steps in a row), "cycle" (3-5 steps in a loop),
-"particles" (light freeing electrons in a material; 2-3 labels: light, material, result), "layers" (a stack,
-top to bottom), "stat" (one big number), "labels": [short words, max 3 words each], "title": optional short title,
-for stat: "value": "10,000x", "text": "one short line"}. Diagram labels are the ONLY place words may appear.
-Use at most one diagram shot per scene and not in two scenes in a row. A diagram shot still needs "subject"
-and may leave "image" and "motion" empty."""
-MIX_STOCK = """Use "kind": "stock" for an everyday real-world object or place that stock footage shows better than AI
-(household appliances, an inverter, power lines, a fridge, a city street) and add "stock_query": 2-4 plain
-English search words (e.g. "solar inverter installation"). Never make every shot of a scene "stock"."""
-MIX_AI_ONLY = 'Every shot has "kind": "ai".'
-
-KINDS = ("ai", "diagram", "stock")
+MIX_DIAGRAM = """DIAGRAM: also add "diagram" to the JSON. If this scene's narration EXPLAINS how something works
+(steps of a process, a cycle, light freeing electrons, layers of something) or gives a striking number, an
+animated diagram explains it better than a picture: give
+"diagram": {"type": "flow" | "cycle" | "particles" | "layers" | "stat", "labels": ["2-3 words", ...], "title": "",
+"value": "", "text": ""}
+ - flow: 2-5 steps in a row, e.g. labels ["Sunlight", "Solar panel", "Inverter", "Your home"]
+ - cycle: 3-5 steps that repeat, e.g. ["Sunlight", "Electricity", "Battery", "Power at night"]
+ - particles: light freeing electrons in a material, labels [light, material, result]
+ - layers: a stack, top to bottom, e.g. ["Glass", "N-type silicon", "Junction", "P-type silicon"]
+ - stat: one big number: "value": "10,000x", "text": "more solar energy reaches Earth than we use"
+Labels are the ONLY place words may appear. Otherwise "diagram": null. Most scenes have null."""
+MIX_STOCK = """STOCK: for each shot showing an everyday real-world object or place that real stock footage shows
+better than AI (household appliances, an inverter on a wall, power lines, a fridge, a city street), add
+"stock": "2-4 plain search words" (e.g. "solar inverter installation"); otherwise leave it out."""
+DIAGRAM_TYPES = ("flow", "cycle", "particles", "layers", "stat")
+MIN_SCENES_BETWEEN_DIAGRAMS = 2
 
 
 def _h(*parts) -> str:
@@ -249,29 +252,32 @@ def sfx_graph(prompt: str, seconds: float, seed: int, prefix: str) -> dict:
 
 # --------------------------------------------------------------- the run --
 
+def _tidy_diagram(d) -> dict | None:
+    """A usable diagram spec from the planner's answer, or None."""
+    if not isinstance(d, dict) or str(d.get("type", "")).lower() not in DIAGRAM_TYPES:
+        return None
+    out = {"type": str(d["type"]).lower(),
+           "labels": [str(v).strip()[:30] for v in (d.get("labels") or []) if str(v).strip()][:6]}
+    for k in ("title", "value", "text"):
+        if str(d.get(k) or "").strip():
+            out[k] = str(d[k]).strip()[:70]
+    if out["type"] == "stat" and not out.get("value"):
+        return None
+    if out["type"] != "stat" and len(out["labels"]) < 2:
+        return None
+    return out
+
+
 def _tidy_shot(x: dict, mix: dict, narration: str) -> dict:
-    """Keeps only shot kinds this film allows, with what each needs."""
-    kind = str(x.get("kind") or "ai").lower()
-    if kind not in KINDS or (kind == "diagram" and not mix.get("diagrams")) or (kind == "stock" and not mix.get("stock")):
-        kind = "ai"
-    out = {"kind": kind, "subject": str(x.get("subject") or "")[:80],
+    """An AI shot, or a stock shot if the film allows stock and the planner gave search words."""
+    out = {"kind": "ai", "subject": str(x.get("subject") or "")[:80],
            "image": str(x.get("image") or ""), "motion": str(x.get("motion") or "")}
-    if kind == "diagram":
-        d = x.get("diagram") if isinstance(x.get("diagram"), dict) else {}
-        if d.get("type") not in ("flow", "cycle", "particles", "layers", "stat"):
-            kind = out["kind"] = "ai"
-        else:
-            out["diagram"] = {"type": d["type"], "labels": [str(v)[:30] for v in (d.get("labels") or [])][:6],
-                              **{k: str(d[k])[:70] for k in ("title", "value", "text") if d.get(k)}}
-    if kind == "stock":
-        q = str(x.get("stock_query") or out["subject"]).strip()
-        if not q:
-            kind = out["kind"] = "ai"
-        else:
-            out["stock_query"] = q[:60]
-    if kind == "ai" and not out["image"]:
+    q = str(x.get("stock") or x.get("stock_query") or "").strip()
+    if mix.get("stock") and q:
+        out.update(kind="stock", stock_query=q[:60])
+    if not out["image"]:
         out["image"] = out["subject"] or narration
-    if kind == "ai" and not out["motion"]:
+    if not out["motion"]:
         out["motion"] = "slow cinematic push-in, subtle natural motion"
     return out
 
@@ -344,10 +350,13 @@ def run(server, settings, results, timeout, log) -> int:
         with open(bible_path, encoding="utf-8") as f:
             bible = json.load(f)
     else:
-        out, err = R.run_prompt(server, llm_graph(
-            BIBLE_SYSTEM, f"Visual style of the film: {style or 'cinematic documentary'}\n\nScript:\n{script[:20000]}",
-            _seed("bible", hb)), timeout)
-        bible = _json_from(R.output_text(out) if out else "") or {}
+        for attempt in range(2):
+            out, err = R.run_prompt(server, llm_graph(
+                BIBLE_SYSTEM, f"Visual style of the film: {style or 'cinematic documentary'}\n\nScript:\n{script[:20000]}",
+                _seed("bible", hb, attempt), max_len=3000), timeout)
+            bible = _json_from(R.output_text(out) if out else "") or {}
+            if bible:
+                break
         if not bible:
             log(f"Note: the visual bible couldn't be written ({err or 'no JSON'}) - carrying on without it")
         with open(bible_path, "w", encoding="utf-8") as f:
@@ -356,8 +365,9 @@ def run(server, settings, results, timeout, log) -> int:
     step("visual bible written")
 
     mix = settings.get("mix") or {}
-    rules = "\n".join([MIX_DIAGRAM] * bool(mix.get("diagrams")) + [MIX_STOCK] * bool(mix.get("stock"))) or MIX_AI_ONLY
+    rules = "\n".join([MIX_DIAGRAM] * bool(mix.get("diagrams")) + [MIX_STOCK] * bool(mix.get("stock")))
     recent = []                 # subjects of the latest shots, so the next scene shows something else
+    last_diagram = -99          # scene of the latest diagram, to space them out
     plans = {}
     for k, s in enumerate(scenes):
         i, n = s["index"], int(s.get("shots") or 1)
@@ -365,7 +375,12 @@ def run(server, settings, results, timeout, log) -> int:
         prev = scenes[k - 1]["text"] if k > 0 else ""
         nxt = scenes[k + 1]["text"] if k + 1 < len(scenes) else ""
         hp_v1 = _h(hb, s["text"], prev, nxt, n, style, json.dumps(bible, sort_keys=True))
-        hp = _h(hp_v1, "plan-v2", rules, recent[-6:]) if mix else hp_v1
+        counts = {}
+        for r_ in recent:
+            counts[r_.lower()] = counts.get(r_.lower(), 0) + 1
+        overused = [r_ for r_, c in counts.items() if c >= 2]
+        diagram_ok = bool(mix.get("diagrams")) and k - last_diagram > MIN_SCENES_BETWEEN_DIAGRAMS
+        hp = _h(hp_v1, "plan-v3", rules, recent[-10:], overused, diagram_ok) if mix else hp_v1
         plan = None
         if fresh(f"plan/{i}", hp_v1, path):     # planned by an earlier version: keep it, don't redo the film
             hp = hp_v1
@@ -377,8 +392,9 @@ def run(server, settings, results, timeout, log) -> int:
                     f"Visual style: {style or 'cinematic documentary, photorealistic'}\n\n"
                     f"Previous scene: {prev or '(start of film)'}\nTHIS SCENE: {s['text']}\n"
                     f"Next scene: {nxt or '(end of film)'}\n\n"
-                    f"Subjects of the most recent shots (don't repeat them): {'; '.join(recent[-6:]) or '(none yet)'}\n\n"
-                    f"{rules}\n\nNumber of shots: {n}")
+                    f"Subjects of the most recent shots (don't repeat them): {'; '.join(recent[-10:]) or '(none yet)'}\n"
+                    f"Already overused, avoid: {'; '.join(overused) or '(none)'}\n\n"
+                    f"{rules if diagram_ok else rules.replace(MIX_DIAGRAM, '')}\n\nNumber of shots: {n}")
             for attempt in range(2):
                 out, err = R.run_prompt(server, llm_graph(SHOT_SYSTEM, user, _seed("plan", hp, attempt)), timeout)
                 plan = _json_from(R.output_text(out) if out else "")
@@ -392,15 +408,26 @@ def run(server, settings, results, timeout, log) -> int:
                 [{"image": s["text"], "motion": "slow cinematic push-in"}]
             while len(shots) < n:
                 shots.append(dict(shots[-1], motion=(shots[-1].get("motion", "") + ", different angle").strip(", ")))
+            diagram = _tidy_diagram(plan.get("diagram")) if diagram_ok else None
             plan = {"shots": [_tidy_shot(x, mix, s["text"]) for x in shots],
                     "sfx": str(plan.get("sfx") or "quiet natural ambience")}
             if all(x["kind"] == "stock" for x in plan["shots"]):      # stock search can fail: keep one AI shot
-                plan["shots"][0]["kind"] = "ai"
+                plan["shots"][0].update(kind="ai")
+                plan["shots"][0].pop("stock_query", None)
+            if diagram:          # the diagram takes the last shot, or joins a one-shot scene
+                d_shot = {"kind": "diagram", "subject": f"{diagram['type']} diagram", "image": "", "motion": "",
+                          "diagram": diagram}
+                if len(plan["shots"]) > 1:
+                    plan["shots"][-1] = d_shot
+                else:
+                    plan["shots"].append(d_shot)
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(plan, f, indent=1, ensure_ascii=False)
             remember(f"plan/{i}", hp)
         plans[i] = plan
-        recent += [str(x.get("subject") or x.get("image", "")[:60]) for x in plan["shots"]]
+        recent += [str(x.get("subject") or x.get("image", "")[:60]) for x in plan["shots"] if x.get("kind") != "diagram"]
+        if any(x.get("kind") == "diagram" for x in plan["shots"]):
+            last_diagram = k
         kinds = [x.get("kind", "ai") for x in plan["shots"]]
         extra = "" if set(kinds) <= {"ai"} else " - " + ", ".join(kinds)
         step(f"scene {i + 1} planned ({len(plan['shots'])} shot(s){extra})")
