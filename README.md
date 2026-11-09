@@ -99,7 +99,9 @@ asked for.
 - **Film grain:** fine, moving grain that makes separately made clips feel
   like one film.
 - **Encode:** the finished video uses a slower, higher-quality setting
-  (x264 slow, CRF 16, 256 kbit/s audio).
+  (x264 slow, CRF 19, at most 25 Mbit/s at 1080p or 60 Mbit/s at 4K, 256 kbit/s
+  audio). That's about 1 GB for a 5-minute video, and looks the same as an
+  uncapped file once YouTube has processed it.
 - **Music** already dips under the narration. Sound effects from the cluster
   are mixed the same way, at the volume chosen in the Cluster box.
 

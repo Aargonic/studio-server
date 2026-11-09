@@ -37,8 +37,11 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p",
        "-r", str(FPS), "-video_track_timescale", "15360"]
 MAX_SLOWDOWN = 1.5
-# The finished video gets a slower, higher-quality encode than the working pieces
-MASTER_ENC = ["-c:v", "libx264", "-preset", "slow", "-crf", "16", "-tune", "film", "-profile:v", "high",
+# The finished video gets a slower, higher-quality encode than the working pieces.
+# The bitrate cap keeps film grain (random every frame) from ballooning the file:
+# 25 Mbit/s at 1080p looks the same as 90+ and is still twice what YouTube asks for.
+MASTER_ENC = ["-c:v", "libx264", "-preset", "slow", "-crf", "19", "-tune", "film", "-profile:v", "high",
+              "-maxrate", "25M", "-bufsize", "50M",
               "-pix_fmt", "yuv420p", "-r", str(FPS), "-g", str(FPS * 2), "-bf", "3"]
 SMOOTH_FILTER = "minterpolate=fps=30:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1"
 RESOLUTIONS = {"1080p": (1920, 1080), "4k": (3840, 2160)}
@@ -356,6 +359,9 @@ def assemble(scene_durations: list, media_dir: str, narration_path: str,
     master = list(MASTER_ENC)
     if W > 1920:
         master[master.index("slow")] = "medium"      # 4K: 'slow' would take hours on a PC
+        master[master.index("25M")], master[master.index("50M")] = "60M", "120M"
+    if grain_chain:
+        master[master.index("film")] = "grain"       # keeps the grain instead of smoothing it away
     if chain:
         args += ["-filter_complex", ";".join(chain), "-map", last, *master]
     else:

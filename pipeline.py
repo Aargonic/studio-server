@@ -33,7 +33,7 @@ import argparse
 import os
 
 from tts_kokoro import generate_narration
-from assemble_video import assemble
+from assemble_video import assemble, write_srt
 from fetch_media import fetch_all
 import music
 import onscreen
@@ -52,7 +52,7 @@ def run(script_path: str, out_root: str = "output", media_dir: str = "media",
         music_dir: str = music.DEFAULT_MUSIC_DIR, clip_frames: int = None,
         smooth: bool = True, crossfade: float = 0.5, upscale: str = "off",
         resolution: str = "1080p", grade: str = None, grain: float = 0.0,
-        sfx_level: str = "medium"):
+        sfx_level: str = "medium", subtitles: bool = False):
 
     audio_dir = os.path.join(out_root, "audio")
     captions_dir = os.path.join(out_root, "captions")
@@ -94,13 +94,14 @@ def run(script_path: str, out_root: str = "output", media_dir: str = "media",
                                     pauses=music_plan["pauses"])
 
     captions = []
-    if captions_on:
-        # Only load Whisper when captions are actually requested, so normal
-        # runs never touch faster-whisper / CUDA libraries at all.
+    if captions_on or subtitles:
+        # Only load Whisper when captions or a subtitle file are asked for, so
+        # other runs never touch faster-whisper / CUDA libraries at all.
         from captions_whisper import generate_captions
-        print("\n=== Generating captions (--captions) ===")
+        print("\n=== Generating captions ===")
         captions = generate_captions(tts_result["narration_path"], captions_dir,
-                                      model_size=whisper_model)
+                                      model_size=whisper_model,
+                                      script_text=" ".join(tts_result["scene_texts"]))
 
     print("\n=== Assembling video ===")
     assemble(
@@ -148,6 +149,12 @@ def run(script_path: str, out_root: str = "output", media_dir: str = "media",
             bits.append(f"{len(sfx_segments)} sound-effect bed(s)")
         print(f"[Music] Done. {' and '.join(bits)} mixed in.")
 
+    if subtitles and captions:
+        # A subtitle file to upload next to the video on YouTube (Subtitles -> Upload file)
+        srt = os.path.splitext(final_path)[0] + ".srt"
+        write_srt(captions, srt)
+        print(f"[Captions] Subtitle file for YouTube: {srt}")
+
     print(f"\nDone! Final video: {final_path}")
 
 
@@ -187,6 +194,9 @@ if __name__ == "__main__":
     parser.add_argument("--captions", action="store_true",
                          help="Transcribe the narration and burn captions into "
                               "the video (off by default)")
+    parser.add_argument("--subtitles", action="store_true",
+                         help="Save final_video.srt next to the video (for YouTube), "
+                              "without burning captions in")
     parser.add_argument("--no-captions", action="store_true",
                          help=argparse.SUPPRESS)
     parser.add_argument("--style", default="documentary",
@@ -243,4 +253,4 @@ if __name__ == "__main__":
         args.no_reference, args.comfyui_fallback, args.comfyui_url,
         args.comfyui_workflow, args.style, args.music, args.music_track, args.music_dir,
         args.clip_frames, not args.no_smooth, args.crossfade, args.upscale, args.resolution,
-        args.grade, args.grain, args.sfx)
+        args.grade, args.grain, args.sfx, args.subtitles)

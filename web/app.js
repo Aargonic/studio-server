@@ -550,6 +550,7 @@ async function startGeneration() {
       music_mode: MUSIC.mode,
       music_track: MUSIC.mode === "one" ? $("#gen-music-track").value : null,
       captions: $("#gen-captions").checked,
+      subtitles: $("#gen-subtitles").checked,
       pexels_key: $("#gen-key").value.trim(),
     });
     if (r.queued) {
@@ -826,6 +827,9 @@ function initFinish() {
   const grain = $("#gen-grain");
   grain.checked = recall("studio.grain") === "1";
   grain.addEventListener("change", () => store("studio.grain", grain.checked ? "1" : "0"));
+  const subs = $("#gen-subtitles");
+  subs.checked = recall("studio.subtitles") !== "0";
+  subs.addEventListener("change", () => store("studio.subtitles", subs.checked ? "1" : "0"));
 }
 
 const CQ = { timer: null, items: [] };

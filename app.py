@@ -424,7 +424,7 @@ def start_cluster_finish(project_id: str, opts: dict) -> Job:
         words = len(f.read().split())
     audio_s = words / st.WORDS_PER_MINUTE * 60
     stages = [("narration", "Narration", None, audio_s / 30 + 30)]
-    if opts.get("captions"):
+    if opts.get("captions") or opts.get("subtitles"):
         stages.append(("captions", "Captions", None, audio_s / 8 + 30))
     stages.append(("assemble", "Final video", None, audio_s * 0.5 + 60))
     if (opts.get("music_mode") or "off") != "off":
@@ -810,6 +810,8 @@ def run_generation(job: Job, project_dir: str, opts: dict):
         cmd += ["--placeholder"]
     if opts.get("captions"):
         cmd += ["--captions"]
+    if opts.get("subtitles"):
+        cmd += ["--subtitles"]
     if mode == "ai" and opts.get("style"):
         cmd += ["--style", opts["style"]]
     cmd += ["--music", opts.get("music_mode") or "off", "--music-dir", MUSIC_DIR]
@@ -1346,7 +1348,7 @@ def api_generate(body):
     if music_mode == "one":
         _music_file(music_track)
     stages.append(("narration", "Narration", None, audio_s / 30 + 30))
-    if body.get("captions"):
+    if body.get("captions") or body.get("subtitles"):
         stages.append(("captions", "Captions", None, audio_s / 8 + 30))
     big = resolution == "4k"
     workers = max(1, min(3 if big else 6, (os.cpu_count() or 2) // 2))
@@ -1364,7 +1366,8 @@ def api_generate(body):
     job = Job("generate", stages)
     job.proc_holder["project_id"] = project_id
     opts = {"voice": voice, "visuals": visuals, "workflow": workflow, "style": style,
-            "captions": bool(body.get("captions")), "pexels_key": pexels,
+            "captions": bool(body.get("captions")), "subtitles": bool(body.get("subtitles")),
+            "pexels_key": pexels,
             "music_mode": music_mode, "music_track": music_track,
             "clip_frames": clip_frames, "smooth": smooth, "crossfade": crossfade,
             "upscale": upscale, "resolution": resolution, "auto_cluster": auto_cluster,
