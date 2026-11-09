@@ -6,7 +6,7 @@
 # Studio server job - makes every scene's clip (and upscales/smooths it).
 #
 #   sbatch studio_job.sbatch                         24 GB GPU (bigbatch)
-#   sbatch --partition=biggpu studio_job.sbatch      96 GB GPU - fastest
+#   sbatch --partition=biggpu studio_job.sbatch      2x 48 GB GPUs (needs ComfyUI installed there)
 #   (batch has 12 GB: too small for Wan 2.2 14B)
 #
 # Watch it:  squeue -u $USER      tail -f studio_job_*.out
@@ -34,7 +34,11 @@ if ! type module >/dev/null 2>&1; then
   echo 'ERROR: Lmod "module" command is unavailable in this Slurm job.' >&2
   exit 1
 fi
-module load "$COMFY_MODULE" || { echo "ERROR: couldn't load module $COMFY_MODULE" >&2; exit 1; }
+module load "$COMFY_MODULE" || {
+  echo "ERROR: this node ($(hostname), partition ${SLURM_JOB_PARTITION:-?}) doesn't have the ComfyUI module" \
+       "$COMFY_MODULE - use bigbatch, or ask the cluster admins to install ComfyUI on this partition" >&2
+  exit 1
+}
 IMAGE=${IMAGE:-${COMFYUI_SIF:-}}
 [[ -r "$IMAGE" ]] || { echo "ERROR: Container is not readable: '$IMAGE'" >&2; exit 1; }
 [[ -d "$MODELS" ]] || { echo "ERROR: models folder not found: $MODELS (run: bash download_models.sh)" >&2; exit 1; }

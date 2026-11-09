@@ -22,7 +22,9 @@ switch on **Start ComfyUI when Studio opens** there.
 
 **Easiest: let Studio send it.** On the start card choose **Visuals: Server**.
 Under **Cluster**, fill in the address and your user name and pick the GPU
-(bigbatch has 24 GB, biggpu has 96 GB). Press **Connect this PC**: a window
+(bigbatch has an RTX 3090 with 24 GB; biggpu has 2 Quadro RTX 8000 cards with
+48 GB each, but as of November 2026 ComfyUI isn't installed on biggpu, so use
+bigbatch until the cluster admins add it). Press **Connect this PC**: a window
 opens where you type your cluster password once (Studio never sees or stores
 it; it adds a key for this PC, kept in the `cluster` folder). Then press
 **Test**. After that, pressing go does everything:
@@ -44,6 +46,32 @@ The queue is saved, so if you close Studio, the cluster keeps working and
 Studio carries on when you open it again. If a job uses up the cluster's time
 limit (3 days on bigbatch and biggpu), Studio sends it again by itself, up to
 3 times; each new job skips everything already made and carries on.
+
+**Shot variety, diagrams and stock footage** (Best quality). The planner first
+lists every subject the script talks about (for a solar film: the Sun, silicon,
+electrons, an inverter, appliances, a battery, a home at night). Each scene's
+shots must show what its narration names, and it avoids repeating the
+subjects of the latest shots. With **Mix in diagrams and stock footage** on (in
+the Cluster box, on by default), each shot is one of:
+- **AI:** drawn and animated on the cluster, as before.
+- **Diagram:** for "how it works" moments, drawn on this PC by `diagrams.py`:
+  steps in a row with energy flowing (flow), steps going round (cycle), light
+  freeing electrons in a crystal (particles), a stack of layers (layers), or
+  one big number counting up (stat). Labels are the only words that appear,
+  sharp and spelt right.
+- **Stock:** real stock footage of everyday things (appliances, an inverter,
+  power lines) from Pexels, then Pixabay. This needs a free Pexels key: enter
+  it once under Stock photos and Studio remembers it.
+
+Diagram and stock shots are made on this PC after the narration is recorded,
+so they're cut to fit, and they take nothing from the cluster's GPU time.
+Videos planned before this change keep their plans.
+
+**Subtitles.** **Subtitle file for YouTube** (on by default) saves
+`final_video.srt` next to the video. In YouTube Studio, open the video →
+Subtitles → Add → Upload file. Whisper takes the timing from the narration,
+but the words come from your script, so names and terms are spelt right.
+**Burn in captions** still draws them onto the picture, if you want that.
 
 **On your phone.** Click the **Phone** pill at the top right of Studio and scan
 the QR code with your phone (on the same Wi-Fi as this PC). The page shows the
@@ -72,7 +100,8 @@ after changing it: `cd phone_app`, then `gradlew.bat assembleDebug`, and copy
 **How long Best takes.** On bigbatch, one 5-second clip in Best with the full
 20 steps takes about 73 minutes, so a 44-scene script (about 60 shots) needs
 roughly 3 days for the animation alone. **Faster** (4 steps) is about 5 times
-quicker. biggpu should be quicker too, but its speed hasn't been measured yet. **Cancel** runs `scancel`. Scenes
+quicker. biggpu wouldn't be faster: its Quadro RTX 8000s are an older generation
+than bigbatch's RTX 3090; they only have more memory. **Cancel** runs `scancel`. Scenes
 whose text didn't change are reused, not made again.
 
 **Quality: Best** (Cluster box). For each video, the cluster does:

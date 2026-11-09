@@ -136,7 +136,7 @@ def _readme(n_scenes: int, folder: str) -> str:
        cd {folder}
        bash download_models.sh                  (first time only; skips files you have)
        sbatch studio_job.sbatch                 (24 GB GPU, partition bigbatch)
-   or  sbatch --partition=biggpu studio_job.sbatch   (96 GB GPU, fastest)
+   or  sbatch --partition=biggpu studio_job.sbatch   (only once ComfyUI is installed on biggpu)
    No "unzip"? Use:  python3 -m zipfile -e {folder}.zip .
 3. Watch it:  squeue -u $USER   and   tail -f studio_job_*.out
    (you can close PuTTY - the job keeps running)

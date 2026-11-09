@@ -34,7 +34,7 @@ NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0) if os.name == "nt" el
 
 PARTITIONS = [  # from the cluster's own sbatch notes
     {"key": "bigbatch", "label": "bigbatch · 24 GB GPU"},
-    {"key": "biggpu", "label": "biggpu · 96 GB GPU (fastest)"},
+    {"key": "biggpu", "label": "biggpu · 2x 48 GB (no ComfyUI installed yet)"},
     {"key": "batch", "label": "batch · 12 GB GPU (Wan 2.1 only)"},
 ]
 DEFAULTS = {"host": "", "user": "", "port": 22, "partition": "bigbatch"}

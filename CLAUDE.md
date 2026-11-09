@@ -31,7 +31,9 @@ made on a Slurm GPU cluster, everything else is finished on this PC.
 - Sibling folder `..\ai_video_pipeline` is the older local-GPU Studio (port 7860); it is NOT this project.
 
 ## Cluster
-- Host/user in `cluster\cluster.json`; partitions `bigbatch` (24 GB) and `biggpu` (96 GB).
+- Host/user in `cluster\cluster.json`; partitions `bigbatch` (RTX 3090, 24 GB) and `biggpu`
+  (2x Quadro RTX 8000, 48 GB each). As of Nov 2026 biggpu nodes have NO ComfyUI module/container, so
+  Studio jobs only run on bigbatch until the admins install it there.
 - Remote paths: jobs in `~/studio_jobs`, models in `~/comfy/models` (ComfyUI 0.39 on both sides).
 - Never print or copy the private key; don't run `scancel`/destructive remote commands without asking.
 
