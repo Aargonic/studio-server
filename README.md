@@ -97,10 +97,18 @@ notifications off, scans a new code, or forgets this PC. To rebuild the app
 after changing it: `cd phone_app`, then `gradlew.bat assembleDebug`, and copy
 `app\build\outputs\apk\debug\app-debug.apk` to `phone_app\StudioServer.apk`.
 
-**How long Best takes.** On bigbatch, one 5-second clip in Best with the full
-20 steps takes about 73 minutes, so a 44-scene script (about 60 shots) needs
-roughly 3 days for the animation alone. **Faster** (4 steps) is about 5 times
-quicker. biggpu wouldn't be faster: its Quadro RTX 8000s are an older generation
+**How long Best takes.** Measured on bigbatch's RTX 3090 (November 2026), per
+5-second shot:
+
+| Speed | Animate | Upscale (SeedVR2 7B) | Total |
+|---|---|---|---|
+| Full (20 steps) | ~87 min | ~10-13 min | ~97 min |
+| Faster (4 steps) | ~12.5 min | ~13 min | ~25 min |
+
+So a 44-scene script (about 60 shots) takes about 4 days at Full and about
+1 day at Faster. At 1080p the detail looks about the same. Faster moves more
+and sometimes invents action (a hand reaching in, say), while Full is calmer
+and more controlled. Diagram and stock shots take no cluster time. biggpu wouldn't be faster: its Quadro RTX 8000s are an older generation
 than bigbatch's RTX 3090; they only have more memory. **Cancel** runs `scancel`. Scenes
 whose text didn't change are reused, not made again.
 
