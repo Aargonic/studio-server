@@ -104,7 +104,8 @@ animated diagram explains it better than a picture: give
  - particles: light freeing electrons in a material, labels [light, material, result]
  - layers: a stack, top to bottom, e.g. ["Glass", "N-type silicon", "Junction", "P-type silicon"]
  - stat: one big number: "value": "10,000x", "text": "more solar energy reaches Earth than we use"
-Labels are the ONLY place words may appear. Otherwise "diagram": null. Most scenes have null."""
+Labels are the ONLY place words may appear. Use a diagram whenever the narration describes steps, a cause
+and effect or how something works inside; otherwise "diagram": null."""
 MIX_STOCK = """STOCK: for each shot showing an everyday real-world object or place that real stock footage shows
 better than AI (household appliances, an inverter on a wall, power lines, a fridge, a city street), add
 "stock": "2-4 plain search words" (e.g. "solar inverter installation"); otherwise leave it out."""
@@ -252,6 +253,13 @@ def sfx_graph(prompt: str, seconds: float, seed: int, prefix: str) -> dict:
 
 # --------------------------------------------------------------- the run --
 
+def _same_subject(a, b) -> bool:
+    """Roughly the same shot subject ("sunlight particles on silicon" ~ "sunlight hitting silicon particles")."""
+    wa = {w for w in re.findall(r"[a-z]+", str(a or "").lower()) if len(w) > 2}
+    wb = {w for w in re.findall(r"[a-z]+", str(b or "").lower()) if len(w) > 2}
+    return bool(wa and wb) and len(wa & wb) / len(wa | wb) >= 0.6
+
+
 def _tidy_diagram(d) -> dict | None:
     """A usable diagram spec from the planner's answer, or None."""
     if not isinstance(d, dict) or str(d.get("type", "")).lower() not in DIAGRAM_TYPES:
@@ -395,11 +403,22 @@ def run(server, settings, results, timeout, log) -> int:
                     f"Subjects of the most recent shots (don't repeat them): {'; '.join(recent[-10:]) or '(none yet)'}\n"
                     f"Already overused, avoid: {'; '.join(overused) or '(none)'}\n\n"
                     f"{rules if diagram_ok else rules.replace(MIX_DIAGRAM, '')}\n\nNumber of shots: {n}")
-            for attempt in range(2):
-                out, err = R.run_prompt(server, llm_graph(SHOT_SYSTEM, user, _seed("plan", hp, attempt)), timeout)
+            banned = overused + recent[-4:]
+            feedback = ""
+            for attempt in range(3):
+                out, err = R.run_prompt(server, llm_graph(SHOT_SYSTEM, user + feedback, _seed("plan", hp, attempt)),
+                                        timeout)
                 plan = _json_from(R.output_text(out) if out else "")
-                if plan and isinstance(plan.get("shots"), list) and plan["shots"]:
+                if not (plan and isinstance(plan.get("shots"), list) and plan["shots"]):
+                    continue
+                # The model tends to ignore "don't repeat": check, and ask again once or twice
+                repeats = [str(x.get("subject")) for x in plan["shots"] if isinstance(x, dict)
+                           and any(_same_subject(x.get("subject"), b_) for b_ in banned)]
+                if not mix or not repeats or attempt == 2:
                     break
+                feedback = (f"\n\nYOUR LAST ANSWER REPEATED: {'; '.join(repeats)}. The film has already shown that. "
+                            f"Pick different subjects from this scene's narration"
+                            f"{' - or, since it explains how something works, add a diagram' if diagram_ok else ''}.")
             if not plan or not plan.get("shots"):
                 log(f"Scene {i}: the prompt writer didn't answer clearly - using the narration as the prompt")
                 plan = {"shots": [{"image": s["text"], "motion": "slow cinematic push-in, subtle natural motion"}],
