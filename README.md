@@ -72,6 +72,27 @@ Videos planned before this change keep their plans.
 Subtitles → Add → Upload file. Whisper takes the timing from the narration,
 but the words come from your script, so names and terms are spelt right.
 **Burn in captions** still draws them onto the picture, if you want that.
+**Animated captions** draws big words near the bottom instead, 1-3 at a time,
+with the word being spoken lit up in gold, like Shorts and Reels.
+
+**Edit shots** (cluster queue, on a finished Best video). Shows every scene's
+narration with its shots. Click a shot to:
+- change its picture or motion prompt, or **Re-roll** it (same prompt, new version);
+- make it a **diagram** (choose the type and labels; **Preview** draws it first);
+- make it **stock** footage (needs the Pexels key);
+- use **My clip**: your own video or picture (a picture gets a slow push-in).
+
+Then press the button at the top. If you changed AI shots, it reads **Remake
+N shots on the cluster**: only those shots are made again (everything else is
+kept on the cluster), and the video is finished here as usual. If you only
+changed diagrams, stock or your own clips, it reads **Finish the video again**
+and takes a few minutes on this PC. **Undo my changes in this scene** goes back
+to how the cluster made it.
+
+**Quick draft** (Visuals: Stock). Matching stock video clips from Pexels, with
+a photo and a slow zoom where no clip fits, and never the same clip twice. It
+takes minutes on this PC, so it's handy for checking a script's pacing before
+the long cluster run. Needs a free Pexels key from pexels.com/api.
 
 **On your phone.** Click the **Phone** pill at the top right of Studio and scan
 the QR code with your phone (on the same Wi-Fi as this PC). The page shows the
