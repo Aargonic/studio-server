@@ -89,6 +89,7 @@ button.refresh { background: none; border: 1px solid var(--line); color: var(--m
 </header>
 <div class="banner" id="banner" hidden></div>
 <main id="main"></main>
+<a class="getapp" id="openapp" href="#" hidden>Open in the Studio app<small>Connects the app to this PC in one tap</small></a>
 <a class="getapp" id="getapp" href="/app.apk" hidden>Get the Android app<small>Notifications when a video is ready</small></a>
 <footer><button class="refresh" id="refresh" type="button">Refresh</button>
   <button class="refresh" id="appset" type="button" hidden>App settings</button>
@@ -180,6 +181,7 @@ function render(d) {
     const pre = log.querySelector("pre"); pre.scrollTop = pre.scrollHeight;
   }
   $("#getapp").hidden = !(d.apk && IS_ANDROID && !IN_APP);
+  $("#openapp").hidden = $("#getapp").hidden;       // Android browser only, like the download
   const b = $("#banner");
   b.hidden = d.connected !== false;
   b.textContent = "Studio isn't connected to the cluster. Open Studio on your PC to check.";
@@ -204,6 +206,7 @@ async function load() {
 // so the saved icon needs the key in its link.)
 $("#refresh").addEventListener("click", load);
 $("#appset").hidden = !IN_APP;
+$("#openapp").href = "studioserver://connect?u=" + encodeURIComponent(location.href);
 $("#appset").addEventListener("click", () => { location.href = "studioapp://settings"; });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 load();

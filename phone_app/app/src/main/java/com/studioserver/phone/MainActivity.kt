@@ -40,8 +40,24 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val tapped = tappedLink(intent)
         val link = Studio.link(this)
-        if (link == null) showSetup(null) else showStudio(link)
+        if (tapped != null) connect(tapped)
+        else if (link == null) showSetup(null) else showStudio(link)
+    }
+
+    /** "Open in the Studio app" on the phone page arrives here while the app is already open. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        tappedLink(intent)?.let { web = null; connect(it) }
+    }
+
+    /** The Studio link inside a studioserver://connect?u=... tap (null for a normal start). */
+    private fun tappedLink(intent: Intent?): String? {
+        val data = intent?.data ?: return null
+        if (data.scheme != "studioserver" || data.host != "connect") return null
+        return runCatching { data.getQueryParameter("u") }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     override fun onResume() {
@@ -125,7 +141,9 @@ class MainActivity : Activity() {
         box.addView(text("Check your videos from your phone, and get a notification when one is ready."))
         box.addView(text("On your PC, open Studio Server and click the Phone pill at the top right. " +
                 "Then scan the QR code it shows."))
-        box.addView(button("Scan the QR code", true) { scan() })
+        box.addView(text("Easiest: scan the code with your phone's camera. On the page that opens, " +
+                "tap \"Open in the Studio app\"."))
+        box.addView(button("Scan the QR code here", true) { scan() })
         box.addView(text("Or paste the link shown under the code:"))
         val input = EditText(this).apply {
             hint = "http://192.168.…:7881/?k=…"
@@ -169,6 +187,9 @@ class MainActivity : Activity() {
                     Studio.saveLink(this, link)
                     Thread { runCatching { Studio.check(this, Studio.fetch(link)) } }.start()
                     showStudio(link)
+                } else if (Studio.link(this) != null && Studio.link(this)?.base != link.base) {
+                    // a tapped link that doesn't work must not lose the PC that does
+                    showOffline(Studio.link(this)!!)
                 } else {
                     showSetup("Couldn't reach Studio at ${link.base} ($error). Is Studio Server open, " +
                             "and is this phone on the same Wi-Fi? If the code is old, make a new one with New link.")

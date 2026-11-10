@@ -109,8 +109,10 @@ a second QR code for that. Times in the cluster log are UTC.
 
 **Android app.** On an Android phone, open the phone page and tap **Get the
 Android app**. Open the downloaded `StudioServer.apk` and allow installing
-from your browser when Android asks. Open **Studio**, tap **Scan the QR code**
-and scan the code under the Phone pill again. The app shows the same page and
+from your browser when Android asks. Then go back to the phone page in your
+browser and tap **Open in the Studio app**: the app opens already connected to
+this PC, with nothing to scan or paste. (You can also open **Studio** and scan
+the code under the Phone pill, or paste the link.) The app shows the same page and
 sends a notification when a video is ready, fails, or starts on the GPU. It
 checks about every 15 minutes, and only while the phone can reach this PC (same
 Wi-Fi, or Tailscale). **App settings** at the bottom of the page turns
