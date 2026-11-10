@@ -722,7 +722,8 @@ async function startGeneration() {
       resolution: $("#gen-res .on").dataset.r,
       music_mode: MUSIC.mode,
       music_track: MUSIC.mode === "one" ? $("#gen-music-track").value : null,
-      captions: $("#gen-captions").checked,
+      captions: $("#gen-captions").checked || $("#gen-capanim").checked,
+      caption_style: $("#gen-capanim").checked ? "animated" : "plain",
       subtitles: $("#gen-subtitles").checked,
       mix: GEN.visuals === "server" && QL.quality === "best" && $("#cl-mix").checked,
       pexels_key: $("#gen-key").value.trim(),
@@ -1009,6 +1010,9 @@ function initFinish() {
   const grain = $("#gen-grain");
   grain.checked = recall("studio.grain") === "1";
   grain.addEventListener("change", () => store("studio.grain", grain.checked ? "1" : "0"));
+  const anim = $("#gen-capanim");
+  anim.checked = recall("studio.capanim") === "1";
+  anim.addEventListener("change", () => store("studio.capanim", anim.checked ? "1" : "0"));
   const subs = $("#gen-subtitles");
   subs.checked = recall("studio.subtitles") !== "0";
   subs.addEventListener("change", () => store("studio.subtitles", subs.checked ? "1" : "0"));

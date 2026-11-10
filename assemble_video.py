@@ -227,6 +227,51 @@ def _srt_time(t: float) -> str:
     return f"{int(h):02d}:{int(m):02d}:{int(s):02d},{int(round((s % 1) * 1000)):03d}"
 
 
+def _ass_time(t: float) -> str:
+    t = max(0.0, t)
+    return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
+
+
+def write_ass(captions: list, path: str, width: int = 1920, height: int = 1080):
+    """Animated captions: 1-3 words at a time, big and bold near the bottom, the word
+    being spoken in gold (like Shorts/CapCut captions)."""
+    words = [w for c in captions for w in (c.get("words") or [])]
+    if not words:      # no word timings: one event per caption line
+        words = [{"word": c["text"], "start": c["start"], "end": c["end"]} for c in captions]
+    groups, cur = [], []
+    for k, w in enumerate(words):
+        cur.append(w)
+        nxt = words[k + 1] if k + 1 < len(words) else None
+        if (nxt is None or len(cur) >= 3 or w["word"].endswith((".", "?", "!", ",", ":", ";"))
+                or len(" ".join(x["word"] for x in cur)) > 18 or nxt["start"] - w["end"] > 0.6):
+            groups.append(cur)
+            cur = []
+    size = int(round(height * 0.072))
+    esc = lambda s: s.replace("\\", "\\\\").replace("{", "(").replace("}", ")")  # noqa: E731
+    lines = ["[Script Info]", "ScriptType: v4.00+", f"PlayResX: {width}", f"PlayResY: {height}",
+             "WrapStyle: 2", "ScaledBorderAndShadow: yes", "",
+             "[V4+ Styles]",
+             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
+             "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+             "Alignment, MarginL, MarginR, MarginV, Encoding",
+             f"Style: Pop,Arial Black,{size},&H00FFFFFF,&H00FFFFFF,&H00101010,&H96000000,-1,0,0,0,100,100,1,0,1,"
+             f"{max(3, size // 14)},{max(2, size // 22)},2,120,120,{int(height * 0.13)},1", "",
+             "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
+    for g in groups:
+        end_g = g[-1]["end"] + 0.15
+        for k, w in enumerate(g):
+            start = w["start"]
+            end = g[k + 1]["start"] if k + 1 < len(g) else end_g
+            if end - start < 0.05:
+                continue
+            text = " ".join(("{\\c&H0057C8FF&\\fscx108\\fscy108}" + esc(x["word"]) + "{\\r}") if n == k else esc(x["word"])
+                            for n, x in enumerate(g))
+            pop = "{\\fad(60,0)}" if k == 0 else ""
+            lines.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Pop,,0,0,0,,{pop}{text}")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
 def write_srt(captions: list, path: str):
     with open(path, "w", encoding="utf-8") as f:
         for n, c in enumerate(captions, 1):
@@ -239,7 +284,7 @@ def assemble(scene_durations: list, media_dir: str, narration_path: str,
              captions: list, out_path: str, placeholder: bool = False,
              burn_captions: bool = False, smooth: bool = True, crossfade: float = 0.5,
              text_cues: list = None, workers: int = None, resolution: str = "1080p",
-             grade: str = None, grain: float = 0.0):
+             grade: str = None, grain: float = 0.0, caption_style: str = "plain"):
     set_resolution(resolution)
     n = len(scene_durations)
     if n == 0:
@@ -350,7 +395,11 @@ def assemble(scene_durations: list, media_dir: str, narration_path: str,
                      f"setpts=PTS-STARTPTS+{c['start']:.3f}/TB[t{k}]")
         chain.append(f"{last}[t{k}]overlay=0:0:eof_action=pass[v{k}]")
         last = f"[v{k}]"
-    if captions and burn_captions:
+    if captions and burn_captions and caption_style == "animated":
+        write_ass(captions, os.path.join(work, "captions.ass"), W, H)
+        chain.append(f"{last}ass=captions.ass[vc]")
+        last = "[vc]"
+    elif captions and burn_captions:
         write_srt(captions, os.path.join(work, "captions.srt"))
         chain.append(f"{last}subtitles=captions.srt:force_style='Fontsize=22,Outline=2,"
                      f"MarginV=40'[vc]")

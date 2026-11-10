@@ -132,7 +132,8 @@ def generate_captions(audio_path: str, out_dir: str, model_size: str = "large-v3
                 or len(" ".join(x["word"] for x in chunk)) > 38
                 or nxt["start"] - w["end"] > 0.8):    # a pause in the narration
             captions.append({"text": " ".join(x["word"] for x in chunk),
-                             "start": chunk[0]["start"], "end": chunk[-1]["end"]})
+                             "start": chunk[0]["start"], "end": chunk[-1]["end"],
+                             "words": chunk})          # word timings, for animated captions
             chunk = []
 
     srt_path = os.path.join(out_dir, "captions.srt")

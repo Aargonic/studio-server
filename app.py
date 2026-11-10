@@ -901,7 +901,7 @@ def run_generation(job: Job, project_dir: str, opts: dict):
     else:
         cmd += ["--placeholder"]
     if opts.get("captions"):
-        cmd += ["--captions"]
+        cmd += ["--captions", "--caption-style", "animated" if opts.get("caption_style") == "animated" else "plain"]
     if opts.get("subtitles"):
         cmd += ["--subtitles"]
     if mode == "ai" and opts.get("style"):
@@ -1462,6 +1462,7 @@ def api_generate(body):
     job.proc_holder["project_id"] = project_id
     opts = {"voice": voice, "visuals": visuals, "workflow": workflow, "style": style,
             "captions": bool(body.get("captions")), "subtitles": bool(body.get("subtitles")),
+            "caption_style": "animated" if body.get("caption_style") == "animated" else "plain",
             "pexels_key": pexels,
             "music_mode": music_mode, "music_track": music_track,
             "clip_frames": clip_frames, "smooth": smooth, "crossfade": crossfade,

@@ -53,7 +53,7 @@ def run(script_path: str, out_root: str = "output", media_dir: str = "media",
         music_dir: str = music.DEFAULT_MUSIC_DIR, clip_frames: int = None,
         smooth: bool = True, crossfade: float = 0.5, upscale: str = "off",
         resolution: str = "1080p", grade: str = None, grain: float = 0.0,
-        sfx_level: str = "medium", subtitles: bool = False):
+        sfx_level: str = "medium", subtitles: bool = False, caption_style: str = "plain"):
 
     audio_dir = os.path.join(out_root, "audio")
     captions_dir = os.path.join(out_root, "captions")
@@ -129,6 +129,7 @@ def run(script_path: str, out_root: str = "output", media_dir: str = "media",
         resolution=resolution,
         grade=grade,
         grain=grain,
+        caption_style=caption_style,
     )
 
     # Sound effects made on the cluster (media/sfx/scene_000.flac ...): one bed per
@@ -205,6 +206,8 @@ if __name__ == "__main__":
     parser.add_argument("--captions", action="store_true",
                          help="Transcribe the narration and burn captions into "
                               "the video (off by default)")
+    parser.add_argument("--caption-style", choices=["plain", "animated"], default="plain",
+                         help="With --captions: plain lines, or animated (1-3 words, the spoken word in gold)")
     parser.add_argument("--subtitles", action="store_true",
                          help="Save final_video.srt next to the video (for YouTube), "
                               "without burning captions in")
@@ -264,4 +267,4 @@ if __name__ == "__main__":
         args.no_reference, args.comfyui_fallback, args.comfyui_url,
         args.comfyui_workflow, args.style, args.music, args.music_track, args.music_dir,
         args.clip_frames, not args.no_smooth, args.crossfade, args.upscale, args.resolution,
-        args.grade, args.grain, args.sfx, args.subtitles)
+        args.grade, args.grain, args.sfx, args.subtitles, args.caption_style)
