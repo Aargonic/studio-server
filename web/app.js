@@ -665,7 +665,7 @@ function setVisuals(v) {
   $("#gen-key-opt").textContent = v === "stock" && !INFO.pexels_key_set ? "(needed)" : "(optional)";
   const notes = {
     ai: "Wan makes a clip for every scene through ComfyUI. Allow a few minutes per scene (Wan 2.2 14B: longer).",
-    stock: "Uses matching Pexels/Pixabay/Archive.org photos. Much faster than AI video.",
+    stock: "Quick draft: matching stock video clips from Pexels (a photo with a slow zoom where no clip fits), never the same clip twice. Done in minutes on this PC - handy for checking a script before the long cluster run. Needs a free Pexels key.",
     test: "Coloured placeholder backgrounds. A quick check of the voice and timing.",
     server: "The AI clips are made on your GPU server (PuTTY + WinSCP); this PC adds the voice and puts the video together.",
   };

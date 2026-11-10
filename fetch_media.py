@@ -96,31 +96,41 @@ def extract_query(text: str, max_words: int = 5) -> str:
     return " ".join(keywords[:max_words])
 
 
+# Stock items already used in this run, so a video never shows the same clip twice
+USED = set()
+
+
+def _fresh(results: list, key) -> dict | None:
+    for r in results:
+        if key(r) not in USED:
+            USED.add(key(r))
+            return r
+    return results[0] if results else None
+
+
 def search_pexels_photo(query: str, api_key: str) -> str | None:
     resp = requests.get(
         PEXELS_PHOTO_URL,
         headers={"Authorization": api_key},
-        params={"query": query, "per_page": 1, "orientation": "landscape"},
+        params={"query": query, "per_page": 10, "orientation": "landscape"},
     )
     resp.raise_for_status()
-    results = resp.json().get("photos", [])
-    if not results:
-        return None
-    return results[0]["src"]["large2x"]
+    hit = _fresh(resp.json().get("photos", []), lambda r: ("pexels-photo", r.get("id")))
+    return hit["src"]["large2x"] if hit else None
 
 
 def search_pexels_video(query: str, api_key: str) -> str | None:
     resp = requests.get(
         PEXELS_VIDEO_URL,
         headers={"Authorization": api_key},
-        params={"query": query, "per_page": 1, "orientation": "landscape"},
+        params={"query": query, "per_page": 10, "orientation": "landscape"},
     )
     resp.raise_for_status()
-    results = resp.json().get("videos", [])
-    if not results:
+    hit = _fresh(resp.json().get("videos", []), lambda r: ("pexels-video", r.get("id")))
+    if not hit:
         return None
     # pick a reasonably sized file (avoid 4K to keep downloads/processing fast)
-    files = sorted(results[0]["video_files"], key=lambda f: f.get("width", 0))
+    files = sorted(hit["video_files"], key=lambda f: f.get("width", 0))
     for f in files:
         if f.get("width", 0) >= 1280:
             return f["link"]
@@ -130,26 +140,24 @@ def search_pexels_video(query: str, api_key: str) -> str | None:
 def search_pixabay_photo(query: str, api_key: str) -> str | None:
     resp = requests.get(
         PIXABAY_PHOTO_URL,
-        params={"key": api_key, "q": query, "per_page": 3,
+        params={"key": api_key, "q": query, "per_page": 10,
                 "image_type": "photo", "orientation": "horizontal", "safesearch": "true"},
     )
     resp.raise_for_status()
-    results = resp.json().get("hits", [])
-    if not results:
-        return None
-    return results[0]["largeImageURL"]
+    hit = _fresh(resp.json().get("hits", []), lambda r: ("pixabay-photo", r.get("id")))
+    return hit["largeImageURL"] if hit else None
 
 
 def search_pixabay_video(query: str, api_key: str) -> str | None:
     resp = requests.get(
         PIXABAY_VIDEO_URL,
-        params={"key": api_key, "q": query, "per_page": 3, "safesearch": "true"},
+        params={"key": api_key, "q": query, "per_page": 10, "safesearch": "true"},
     )
     resp.raise_for_status()
-    results = resp.json().get("hits", [])
-    if not results:
+    hit = _fresh(resp.json().get("hits", []), lambda r: ("pixabay-video", r.get("id")))
+    if not hit:
         return None
-    videos = results[0]["videos"]
+    videos = hit["videos"]
     # prefer 'large', fall back through the available sizes
     for size in ("large", "medium", "small", "tiny"):
         if size in videos and videos[size].get("url"):
@@ -715,6 +723,13 @@ def fetch_all(script_path: str, media_dir: str, api_key: str,
                 print(f"[Media]   Archive.org API error for scene {i}: {e}")
 
         ext = ".mp4" if media_type == "video" else ".jpg"
+        if url is None and media_type == "video" and api_key:
+            try:    # no clip found: a photo (slow zoom) beats a placeholder
+                url = search_pexels_photo(query, api_key) or search_pexels_photo(" ".join(query.split()[:2]), api_key)
+                if url:
+                    source, ext = "Pexels photo (no video found)", ".jpg"
+            except requests.HTTPError as e:
+                print(f"[Media]   Pexels photo search failed for scene {i}: {e}")
         out_path = os.path.join(media_dir, f"scene_{i:03d}{ext}")
 
         if url is not None:

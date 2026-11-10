@@ -896,6 +896,8 @@ def run_generation(job: Job, project_dir: str, opts: dict):
         job.proc_holder["uses_comfyui"] = True
     elif mode == "stock":
         cmd += ["--auto-media", "--stock-primary"]
+        if opts.get("stock_video"):          # quick draft: moving stock clips instead of photos
+            cmd += ["--media-type", "video"]
     elif mode == "server":
         pass    # the clips are already in media\ (made on the GPU server and imported)
     else:
@@ -1463,6 +1465,7 @@ def api_generate(body):
     opts = {"voice": voice, "visuals": visuals, "workflow": workflow, "style": style,
             "captions": bool(body.get("captions")), "subtitles": bool(body.get("subtitles")),
             "caption_style": "animated" if body.get("caption_style") == "animated" else "plain",
+            "stock_video": bool(body.get("stock_video", True)),
             "pexels_key": pexels,
             "music_mode": music_mode, "music_track": music_track,
             "clip_frames": clip_frames, "smooth": smooth, "crossfade": crossfade,
