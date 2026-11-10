@@ -14,6 +14,7 @@ to see everything available for your language.
 import os
 import sys
 import json
+import hashlib
 import numpy as np
 import soundfile as sf
 from kokoro import KPipeline
@@ -43,7 +44,15 @@ def generate_narration(script_path: str, out_dir: str, voice: str = "af_heart",
         raise ValueError(f"No scenes found in {script_path}. "
                           f"Separate scenes with a blank line.")
 
-    pipeline = KPipeline(lang_code=lang_code)
+    pipeline = None           # loaded only if a scene needs voicing
+    # Scenes voiced before with the same text and voice are reused, so the audio is
+    # exactly the same (a presenter made on the cluster stays in sync) and quicker
+    cache_path = os.path.join(out_dir, "tts_cache.json")
+    try:
+        with open(cache_path, encoding="utf-8") as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        cache = {}
 
     scene_files = []
     scene_durations = []      # how long each scene's picture is on screen
@@ -55,17 +64,26 @@ def generate_narration(script_path: str, out_dir: str, voice: str = "af_heart",
         lead = pauses.get(i, 0.0)
         if lead:
             full_audio_chunks.append(np.zeros(int(SAMPLE_RATE * lead), dtype=np.float32))
-        print(f"[TTS] Scene {i + 1}/{len(scenes)}: {scene_text[:60]}...")
-        chunks = []
-        for _, _, audio in pipeline(scene_text, voice=voice):
-            if hasattr(audio, "detach"):  # torch tensor -> numpy
-                audio = audio.detach().cpu().numpy()
-            chunks.append(audio)
-        scene_audio = np.concatenate(chunks) if len(chunks) > 1 else chunks[0]
-        scene_audio = scene_audio.astype(np.float32)
-
         scene_path = os.path.join(out_dir, f"scene_{i:03d}.wav")
-        sf.write(scene_path, scene_audio, SAMPLE_RATE)
+        key = hashlib.sha1(f"{voice}|{lang_code}|{scene_text}".encode("utf-8")).hexdigest()[:16]
+        if cache.get(str(i)) == key and os.path.isfile(scene_path):
+            print(f"[TTS] Scene {i + 1}/{len(scenes)}: already voiced, reusing it")
+            scene_audio, _ = sf.read(scene_path, dtype="float32")
+        else:
+            print(f"[TTS] Scene {i + 1}/{len(scenes)}: {scene_text[:60]}...")
+            if pipeline is None:
+                pipeline = KPipeline(lang_code=lang_code)
+            chunks = []
+            for _, _, audio in pipeline(scene_text, voice=voice):
+                if hasattr(audio, "detach"):  # torch tensor -> numpy
+                    audio = audio.detach().cpu().numpy()
+                chunks.append(audio)
+            scene_audio = np.concatenate(chunks) if len(chunks) > 1 else chunks[0]
+            scene_audio = scene_audio.astype(np.float32)
+            sf.write(scene_path, scene_audio, SAMPLE_RATE)
+            cache[str(i)] = key
+            with open(cache_path, "w", encoding="utf-8") as f:
+                json.dump(cache, f, indent=1)
 
         scene_files.append(scene_path)
         spoken = len(scene_audio) / SAMPLE_RATE
