@@ -99,9 +99,10 @@ def run(script_path: str, out_root: str = "output", media_dir: str = "media",
         made = pc_shots.fill(media_dir, tts_result["scene_durations"],
                              pexels_api_key or os.environ.get("PEXELS_API_KEY"),
                              pixabay_api_key or os.environ.get("PIXABAY_API_KEY"))
-        if made["diagram"] or made["stock"] or made["failed"]:
+        if any(made.values()):
             missed = f", {made['failed']} not made" if made["failed"] else ""
-            print(f"[PC shots] {made['diagram']} diagram(s), {made['stock']} stock clip(s){missed}")
+            print(f"[PC shots] {made['diagram']} diagram(s), {made['stock']} stock clip(s), "
+                  f"{made['own']} of your own{missed}")
 
     captions = []
     if captions_on or subtitles:

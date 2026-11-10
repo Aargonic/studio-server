@@ -699,6 +699,69 @@ bash run_server.sh</pre>
   </div>
 </div>
 
+<!-- shot editor -->
+<div class="modal" id="shots-modal" hidden role="dialog" aria-modal="true" aria-labelledby="shots-title">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <h2 id="shots-title">Edit shots</h2>
+        <p class="muted small" id="se-sub">Click a shot to change it. Only the shots you change are made again.</p>
+      </div>
+      <div class="btn-row" style="margin:0">
+        <button class="btn primary" id="se-apply" type="button">Apply changes</button>
+        <a class="btn ghost" id="se-watch" target="_blank" hidden>Watch video</a>
+        <button class="btn ghost" id="se-close" type="button">Close</button>
+      </div>
+    </div>
+    <div class="modal-body se-body">
+      <div class="se-scenes" id="se-scenes"></div>
+      <aside class="se-panel" id="se-panel">
+        <p class="empty-note" id="se-none">Pick a shot on the left to change it.</p>
+        <div id="se-form" hidden>
+          <p class="eyebrow" id="se-which"></p>
+          <div class="segmented se-kind" id="se-kind" role="radiogroup" aria-label="Shot type">
+            <button data-k="ai" type="button">AI</button><button data-k="diagram" type="button">Diagram</button>
+            <button data-k="stock" type="button">Stock</button><button data-k="own" type="button">My clip</button>
+          </div>
+          <div data-for="ai">
+            <label class="field full"><span>Picture</span><textarea class="input" id="se-image" rows="6"></textarea>
+              <span class="hint">What the shot shows: subject, framing, light. No writing - text in AI pictures comes out as squiggles.</span></label>
+            <label class="field full"><span>Motion</span><textarea class="input" id="se-motion" rows="2"></textarea></label>
+            <div class="btn-row"><button class="btn primary" id="se-save-ai" type="button">Use this prompt</button>
+              <button class="btn ghost" id="se-reroll" type="button">Re-roll</button></div>
+            <span class="hint">Re-roll keeps the prompt and makes a new version. AI shots are made on the cluster.</span>
+          </div>
+          <div data-for="diagram" hidden>
+            <label class="field full"><span>Diagram</span><select class="input" id="se-dtype">
+              <option value="flow">Steps in a row (flow)</option><option value="cycle">Steps going round (cycle)</option>
+              <option value="particles">Light freeing electrons (particles)</option><option value="layers">A stack of layers</option>
+              <option value="stat">One big number (stat)</option></select></label>
+            <label class="field full" id="se-labels-f"><span>Labels, one per line</span><textarea class="input" id="se-labels" rows="5"></textarea></label>
+            <label class="field full"><span>Title (optional)</span><input class="input" id="se-dtitle"></label>
+            <label class="field full" id="se-value-f" hidden><span>Big number</span><input class="input" id="se-dvalue" placeholder="10,000x"></label>
+            <label class="field full" id="se-text-f" hidden><span>Line under it</span><input class="input" id="se-dtext"></label>
+            <video class="se-preview" id="se-preview" muted loop playsinline hidden></video>
+            <div class="btn-row"><button class="btn primary" id="se-save-diagram" type="button">Use this diagram</button>
+              <button class="btn ghost" id="se-dpreview" type="button">Preview</button></div>
+          </div>
+          <div data-for="stock" hidden>
+            <label class="field full"><span>Search stock footage for</span><input class="input" id="se-stock" placeholder="solar inverter installation"></label>
+            <span class="hint" id="se-stock-hint"></span>
+            <div class="btn-row"><button class="btn primary" id="se-save-stock" type="button">Use stock footage</button></div>
+          </div>
+          <div data-for="own" hidden>
+            <p class="hint" id="se-own-now"></p>
+            <div class="btn-row"><button class="btn primary" id="se-own-pick" type="button">Choose a video or picture</button></div>
+            <input type="file" id="se-own-input" accept="video/*,image/*" hidden>
+            <span class="hint">A picture gets a slow push-in. Either is fitted to the shot's length.</span>
+          </div>
+          <button class="btn link" id="se-revert" type="button" hidden>Undo my changes in this scene</button>
+        </div>
+      </aside>
+    </div>
+  </div>
+</div>
+
 <!-- preset manager -->
 <div class="modal" id="presets-modal" hidden role="dialog" aria-modal="true" aria-labelledby="presets-title">
   <div class="modal-card presets-card">

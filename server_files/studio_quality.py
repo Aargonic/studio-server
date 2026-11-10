@@ -390,9 +390,17 @@ def run(server, settings, results, timeout, log) -> int:
         diagram_ok = bool(mix.get("diagrams")) and k - last_diagram > MIN_SCENES_BETWEEN_DIAGRAMS
         hp = _h(hp_v1, "plan-v3", rules, recent[-10:], overused, diagram_ok) if mix else hp_v1
         plan = None
+        override = (settings.get("plan_overrides") or {}).get(str(i))
         if fresh(f"plan/{i}", hp_v1, path):     # planned by an earlier version: keep it, don't redo the film
             hp = hp_v1
-        if fresh(f"plan/{i}", hp, path):
+        if override and isinstance(override.get("shots"), list) and override["shots"]:
+            # Edited in Studio's shot editor: use it as it is (only changed shots get remade)
+            plan = {"shots": [dict(x, kind=str(x.get("kind") or "ai")) for x in override["shots"]],
+                    "sfx": str(override.get("sfx") or "quiet natural ambience")}
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(plan, f, indent=1, ensure_ascii=False)
+            remember(f"plan/{i}", _h(hp, "edited", json.dumps(plan, sort_keys=True)))
+        elif fresh(f"plan/{i}", hp, path):
             with open(path, encoding="utf-8") as f:
                 plan = json.load(f)
         else:
@@ -465,7 +473,8 @@ def run(server, settings, results, timeout, log) -> int:
                 step(f"scene {i + 1} shot {j + 1}: {shot['kind']} - made on your PC")
                 continue
             prompt = f"{shot['image'].strip()} {('Style: ' + style) if style else ''}".strip()
-            hs = _h(prompt, fast, M["img_unet"])
+            # A re-roll ("take") from the shot editor makes a new still; take 0 keeps the old hash
+            hs = _h(prompt, fast, M["img_unet"], shot["take"]) if shot.get("take") else _h(prompt, fast, M["img_unet"])
             path = find(os.path.join(results, "stills"), stem, (".png", ".jpg", ".webp"))
             if not fresh(f"still/{stem}", hs, path):
                 doing(f"drawing scene {i + 1} shot {j + 1}")

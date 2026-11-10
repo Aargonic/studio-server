@@ -15,6 +15,7 @@ import hashlib
 import subprocess
 
 import diagrams
+import shot_edits
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 SIDE = "_pc_shots.json"          # what each file was made from, so a re-run only redoes changes
@@ -52,10 +53,29 @@ def _stock_video(query: str, out: str, seconds: float, pexels_key: str, pixabay_
             os.remove(raw)
 
 
+def _own_clip(src: str, out: str, seconds: float) -> bool:
+    """Your own video (fitted to 1080p) or picture (a slow push-in)."""
+    if not src or not os.path.isfile(src):
+        return False
+    is_image = os.path.splitext(src)[1].lower() in shot_edits.IMAGE_EXTS
+    frames = int(round((seconds + 1) * 30))
+    vf = ("scale=3840:2160:force_original_aspect_ratio=increase,crop=3840:2160,"
+          f"zoompan=z='min(1.0+0.0006*on,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1920x1080:fps=30,"
+          "format=yuv420p") if is_image else         "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=30,format=yuv420p"
+    cmd = ["ffmpeg", "-v", "error", "-y"] + (["-loop", "1"] if is_image else []) + ["-i", src,
+           "-t", f"{seconds + 1:.2f}", "-an", "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", out]
+    try:
+        subprocess.run(cmd, check=True, capture_output=True, creationflags=NO_WINDOW)
+        return True
+    except Exception as e:  # noqa: BLE001
+        print(f"[PC shots] Couldn't use {os.path.basename(src)}: {e}", flush=True)
+        return False
+
+
 def fill(media_dir: str, scene_durations: list, pexels_key: str = None, pixabay_key: str = None) -> dict:
     """Makes every diagram/stock shot that's missing or out of date. Returns counts."""
     plan_dir = plan_dir_for(media_dir)
-    done = {"diagram": 0, "stock": 0, "failed": 0}
+    done = {"diagram": 0, "stock": 0, "own": 0, "failed": 0}
     if not os.path.isdir(plan_dir):
         return done
     side_path = os.path.join(media_dir, SIDE)
@@ -64,24 +84,27 @@ def fill(media_dir: str, scene_durations: list, pexels_key: str = None, pixabay_
             made = json.load(f)
     except (OSError, ValueError):
         made = {}
-    for path in sorted(glob.glob(os.path.join(plan_dir, "scene_*.json"))):
-        try:
-            i = int(os.path.basename(path)[6:9])
-            with open(path, encoding="utf-8") as f:
-                shots = json.load(f).get("shots") or []
-        except (ValueError, OSError):
-            continue
-        if i >= len(scene_durations) or not shots:
+    project_dir = os.path.dirname(os.path.abspath(media_dir))
+    for i in range(len(scene_durations)):
+        shots = shot_edits.scene_plan(project_dir, i).get("shots") or []
+        if not shots:
             continue
         share = scene_durations[i] / len(shots) + 0.6       # a little extra for the cross-fades
         for j, shot in enumerate(shots):
             kind = shot.get("kind", "ai")
-            if kind not in ("diagram", "stock"):
-                continue
             stem = f"scene_{i:03d}_s{j}"
             out = os.path.join(media_dir, stem + ".mp4")
-            what = shot.get("diagram") if kind == "diagram" else shot.get("stock_query")
-            key = hashlib.sha1(json.dumps([kind, what, round(share, 1)], sort_keys=True).encode()).hexdigest()[:16]
+            if kind not in ("diagram", "stock", "own"):
+                if stem in made:          # was a diagram/stock/own shot, now AI again: drop the PC file
+                    for old in glob.glob(os.path.join(media_dir, stem + ".*")):
+                        os.remove(old)
+                    made.pop(stem)
+                continue
+            what = {"diagram": shot.get("diagram"), "stock": shot.get("stock_query"),
+                    "own": shot.get("file")}[kind]
+            src = os.path.join(project_dir, what) if kind == "own" and what else None
+            stamp = os.path.getmtime(src) if src and os.path.isfile(src) else 0
+            key = hashlib.sha1(json.dumps([kind, what, round(share, 1), stamp], sort_keys=True).encode()).hexdigest()[:16]
             if made.get(stem) == key and os.path.isfile(out):
                 continue
             for old in glob.glob(os.path.join(media_dir, stem + ".*")):
@@ -94,6 +117,10 @@ def fill(media_dir: str, scene_durations: list, pexels_key: str = None, pixabay_
                     print(f"[PC shots] Scene {i + 1} shot {j + 1}: {what.get('type')} diagram drawn", flush=True)
                 except Exception as e:  # noqa: BLE001
                     print(f"[PC shots] Scene {i + 1} shot {j + 1}: diagram failed ({e})", flush=True)
+            elif kind == "own":
+                ok = _own_clip(src, out, share)
+                print(f"[PC shots] Scene {i + 1} shot {j + 1}: your "
+                      f"{'clip' if ok else 'file could not be used'}", flush=True)
             else:
                 ok = _stock_video(str(what), out, share, pexels_key, pixabay_key)
                 print(f"[PC shots] Scene {i + 1} shot {j + 1}: stock '{what}' "

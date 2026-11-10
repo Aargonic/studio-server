@@ -188,6 +188,10 @@ def make_quality_pack(project_dir: str, style: str, upscale: str = "best", smoot
                 "clip_frames": 81, "fps": 16, "scenes": scenes}
     if mix and any(mix.values()):       # diagrams / stock shots allowed (left out otherwise: same job as before)
         settings["mix"] = {k: bool(v) for k, v in mix.items()}
+    import shot_edits
+    edited = shot_edits.overrides(project_dir)
+    if edited:                          # scenes changed in the shot editor: the cluster uses these as they are
+        settings["plan_overrides"] = edited
     sig = hashlib.sha1(json.dumps({k: v for k, v in settings.items() if k != "pack_id"},
                                   sort_keys=True).encode("utf-8")).hexdigest()[:20]
     sys_path_added = False

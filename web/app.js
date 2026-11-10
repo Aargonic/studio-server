@@ -210,6 +210,179 @@ async function refreshComfy() {
   comfyTimer = setTimeout(refreshComfy, COMFY.state === "starting" ? 2000 : 10000);
 }
 
+// ----------------------------------------------------------- shot editor --
+const SE = { project: null, data: null, sel: null, kind: "ai" };
+
+async function openShotEditor(projectId, title) {
+  SE.project = projectId; SE.sel = null;
+  $("#shots-title").textContent = title ? `Edit shots: ${title}` : "Edit shots";
+  $("#shots-modal").hidden = false;
+  document.body.classList.add("modal-open");
+  await loadShots();
+}
+
+function closeShotEditor() {
+  $("#shots-modal").hidden = true;
+  document.body.classList.remove("modal-open");
+  const v = $("#se-preview"); v.pause(); v.removeAttribute("src");
+}
+
+async function loadShots(data) {
+  try { SE.data = data || await api("/api/shots", { project_id: SE.project }); }
+  catch (e) { toast(e.message, "error", 8000); closeShotEditor(); return; }
+  renderShots();
+}
+
+function shotLabel(sh) {
+  if (sh.kind === "diagram") return `${sh.diagram?.type || ""} diagram`;
+  if (sh.kind === "stock") return sh.stock_query || "stock";
+  if (sh.kind === "own") return sh.file_name || "your clip";
+  return sh.subject || (sh.image || "").slice(0, 40);
+}
+
+function renderShots() {
+  const d = SE.data, box = $("#se-scenes");
+  box.innerHTML = "";
+  d.scenes.forEach((sc) => {
+    const el = document.createElement("div");
+    el.className = "se-scene" + (sc.edited ? " edited" : "");
+    el.innerHTML = `<p><b>Scene ${sc.index + 1}</b></p><div class="se-shots"></div>`;
+    el.querySelector("p").append(document.createTextNode(sc.text));
+    const row = el.querySelector(".se-shots");
+    sc.shots.forEach((sh) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "se-shot" + (SE.sel && SE.sel.scene === sc.index && SE.sel.shot === sh.index ? " on" : "");
+      b.innerHTML = (sh.thumb ? `<img alt="" loading="lazy">` : `<div class="ph">${sh.kind === "ai" ? "not made yet" : "made when finishing"}</div>`)
+        + `<span><i class="${sh.changed ? "chg" : ""}">${sh.changed ? "changed" : sh.kind}</i></span>`;
+      if (sh.thumb) b.querySelector("img").src = sh.thumb;
+      b.querySelector("span").append(document.createTextNode(shotLabel(sh)));
+      b.addEventListener("click", () => { SE.sel = { scene: sc.index, shot: sh.index }; renderShots(); fillShotForm(); });
+      row.appendChild(b);
+    });
+    box.appendChild(el);
+  });
+  const n = d.cluster_shots;
+  $("#se-apply").textContent = n ? `Remake ${n} shot${n === 1 ? "" : "s"} on the cluster` : "Finish the video again";
+  $("#se-apply").disabled = !d.edited_scenes;
+  $("#se-sub").textContent = d.edited_scenes
+    ? (n ? `${n} AI shot${n === 1 ? "" : "s"} will be made on the cluster (only those), then the video is finished here.`
+         : "Your changes are made on this PC: press the button to finish the video again (a few minutes).")
+    : "Click a shot to change it. Only the shots you change are made again.";
+  const w = $("#se-watch");
+  w.hidden = !d.final;
+  if (d.final) w.href = d.final;
+  if (!SE.sel) { $("#se-form").hidden = true; $("#se-none").hidden = false; }
+}
+
+function currentShot() {
+  if (!SE.sel) return null;
+  const sc = SE.data.scenes.find((x) => x.index === SE.sel.scene);
+  return sc && { sc, sh: sc.shots.find((x) => x.index === SE.sel.shot) };
+}
+
+function showKind(k) {
+  SE.kind = k;
+  $$("#se-kind button").forEach((b) => b.classList.toggle("on", b.dataset.k === k));
+  $$("#se-form [data-for]").forEach((el) => (el.hidden = el.dataset.for !== k));
+}
+
+function diagramFields() {
+  const t = $("#se-dtype").value;
+  $("#se-labels-f").hidden = t === "stat";
+  $("#se-value-f").hidden = $("#se-text-f").hidden = t !== "stat";
+}
+
+function fillShotForm() {
+  const cur = currentShot();
+  if (!cur) return;
+  const { sc, sh } = cur;
+  $("#se-none").hidden = true; $("#se-form").hidden = false;
+  $("#se-which").textContent = `Scene ${sc.index + 1}, shot ${sh.index + 1}`;
+  $("#se-image").value = sh.image || "";
+  $("#se-motion").value = sh.motion || "";
+  const dg = sh.diagram || {};
+  $("#se-dtype").value = dg.type || "flow";
+  $("#se-labels").value = (dg.labels || []).join("\n");
+  $("#se-dtitle").value = dg.title || "";
+  $("#se-dvalue").value = dg.value || "";
+  $("#se-dtext").value = dg.text || "";
+  diagramFields();
+  const v = $("#se-preview"); v.hidden = true; v.pause();
+  $("#se-stock").value = sh.stock_query || sh.subject || "";
+  $("#se-stock-hint").textContent = SE.data.stock_ok ? "Searched on Pexels, then Pixabay, when the video is finished."
+    : "Stock footage needs a free Pexels key: enter it under Stock photos on the start card first.";
+  $("#se-save-stock").disabled = !SE.data.stock_ok;
+  $("#se-own-now").textContent = sh.kind === "own" && sh.file_name ? `Now using: ${sh.file_name}` : "";
+  $("#se-revert").hidden = !sc.edited;
+  showKind(sh.kind || "ai");
+}
+
+function diagramSpec() {
+  const t = $("#se-dtype").value;
+  const spec = { type: t, labels: $("#se-labels").value.split("\n").map((x) => x.trim()).filter(Boolean),
+                 title: $("#se-dtitle").value.trim() };
+  if (t === "stat") Object.assign(spec, { value: $("#se-dvalue").value.trim(), text: $("#se-dtext").value.trim() });
+  return spec;
+}
+
+async function saveShot(change, uploadId) {
+  try {
+    const d = await api("/api/shots/edit", { project_id: SE.project, scene: SE.sel.scene, shot: SE.sel.shot, change,
+                                            upload_id: uploadId || null });
+    SE.data = d; renderShots(); fillShotForm();
+    toast("Shot changed. Press the button at the top when you're done.", "ok", 3500);
+  } catch (e) { toast(e.message, "error", 7000); }
+}
+
+function initShotEditor() {
+  $("#se-close").addEventListener("click", closeShotEditor);
+  $("#shots-modal").addEventListener("click", (e) => { if (e.target.id === "shots-modal") closeShotEditor(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#shots-modal").hidden) closeShotEditor(); });
+  $$("#se-kind button").forEach((b) => b.addEventListener("click", () => showKind(b.dataset.k)));
+  $("#se-dtype").addEventListener("change", diagramFields);
+  $("#se-save-ai").addEventListener("click", () =>
+    saveShot({ kind: "ai", image: $("#se-image").value, motion: $("#se-motion").value }));
+  $("#se-reroll").addEventListener("click", () =>
+    saveShot({ kind: "ai", image: $("#se-image").value, motion: $("#se-motion").value, reroll: true }));
+  $("#se-save-diagram").addEventListener("click", () => saveShot({ kind: "diagram", diagram: diagramSpec() }));
+  $("#se-dpreview").addEventListener("click", async () => {
+    const btn = $("#se-dpreview"); btn.disabled = true; btn.textContent = "Drawing…";
+    try {
+      const r = await api("/api/shots/preview", { diagram: diagramSpec() });
+      const v = $("#se-preview"); v.src = r.url; v.hidden = false; v.play().catch(() => {});
+    } catch (e) { toast(e.message, "error", 6000); }
+    btn.disabled = false; btn.textContent = "Preview";
+  });
+  $("#se-save-stock").addEventListener("click", () => saveShot({ kind: "stock", stock_query: $("#se-stock").value }));
+  $("#se-own-pick").addEventListener("click", () => $("#se-own-input").click());
+  $("#se-own-input").addEventListener("change", async (e) => {
+    const f = e.target.files[0]; e.target.value = "";
+    if (!f) return;
+    try {
+      toast("Uploading…", "info", 2000);
+      const up = await uploadFile("thumb", f);
+      await saveShot({ kind: "own" }, up.upload_id);
+    } catch (err) { toast(err.message, "error", 7000); }
+  });
+  $("#se-revert").addEventListener("click", async () => {
+    try { await loadShots(await api("/api/shots/revert", { project_id: SE.project, scene: SE.sel.scene })); fillShotForm(); }
+    catch (e) { toast(e.message, "error"); }
+  });
+  $("#se-apply").addEventListener("click", async () => {
+    try {
+      const r = await api("/api/shots/apply", { project_id: SE.project });
+      if (r.queued) {
+        toast("Sent to the cluster queue: only the changed shots are made, then the video is finished here.", "ok", 8000);
+        refreshQueue(true);
+      } else {
+        toast("Finishing the video again on this PC - it takes a few minutes.", "ok", 6000);
+      }
+      closeShotEditor();
+    } catch (e) { toast(e.message, "error", 8000); }
+  });
+}
+
 // Phone: a QR code for the view-only progress page (phone.py)
 async function refreshPhone() {
   let p;
@@ -868,6 +1041,7 @@ function cqRow(it) {
     b.addEventListener("click", fn); acts.appendChild(b);
   };
   if (it.state === "done") add("Open", "ghost", () => queueAction("open", it.id));
+  if (it.state === "done" && it.quality === "best") add("Edit shots", "ghost", () => openShotEditor(it.project_id, it.title));
   if (active) add("Cancel", "link", () => queueAction("cancel", it.id));
   else add("Remove", "link", () => queueAction("remove", it.id));
   return li;
@@ -919,6 +1093,7 @@ function cqLead(it) {
     b.addEventListener("click", fn); acts.appendChild(b);
   };
   if (it.state === "done") add("Open video", "ghost", () => queueAction("open", it.id));
+  if (it.state === "done" && it.quality === "best") add("Edit shots", "ghost", () => openShotEditor(it.project_id, it.title));
   if (!["done", "failed", "cancelled"].includes(it.state)) add("Cancel", "link", () => queueAction("cancel", it.id));
 }
 
@@ -2591,6 +2766,7 @@ async function init() {
   initMusic();
   initThumbs();
   initPresetManager();
+  initShotEditor();
   setVisuals(INFO.workflows.length ? "ai" : "test");
   $("#gen-start").addEventListener("click", startGeneration);
   $("#gen-cancel").addEventListener("click", async () => {

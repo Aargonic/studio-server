@@ -46,6 +46,7 @@ import cluster_queue
 import thumbnail_tools as tt
 import comfy_launcher
 import phone
+import shot_edits
 import onscreen
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -485,6 +486,97 @@ def api_phone_action(body):
     else:
         raise ValueError("Unknown action.")
     return api_phone()
+
+
+# ------------------------------------------------------------ shot editor --
+
+def _editable_project(body) -> str:
+    project_dir = _project_dir(body.get("project_id", ""))
+    if not shot_edits.has_plan(project_dir):
+        raise UserError("This video has no shot plan to edit. The shot editor works on Best-quality "
+                        "videos made on the cluster.")
+    return project_dir
+
+
+def _last_opts(project_id: str) -> dict | None:
+    """The settings this video was last made with (from the cluster queue)."""
+    with cluster_queue.LOCK:
+        items_ = cluster_queue._load()
+    it = next((x for x in reversed(items_) if x["project_id"] == project_id and x.get("opts")), None)
+    return dict(it["opts"]) if it else None
+
+
+def api_shots(body):
+    project_dir = _editable_project(body)
+    scenes = fm.load_scenes(os.path.join(project_dir, "script.txt"))
+    out = shot_edits.overview(project_dir, scenes)
+    for sc in out:
+        for sh in sc["shots"]:
+            sh["thumb"] = file_url(sh["thumb"]) if sh.get("thumb") else None
+            if sh.get("file"):
+                sh["file_name"] = os.path.basename(sh["file"])
+    todo = shot_edits.needs_cluster(project_dir)
+    final = os.path.join(project_dir, "output", "final_video.mp4")
+    return {"project_id": body["project_id"], "scenes": out, "cluster_shots": len(todo),
+            "edited_scenes": len(shot_edits.load_edits(project_dir)),
+            "has_opts": _last_opts(body["project_id"]) is not None,
+            "final": file_url(final) if os.path.isfile(final) else None,
+            "stock_ok": bool(os.environ.get("PEXELS_API_KEY") or comfy_launcher.load_settings().get("pexels_key"))}
+
+
+def api_shots_edit(body):
+    project_dir = _editable_project(body)
+    own = upload_path(body["upload_id"]) if body.get("upload_id") else None
+    try:
+        shot_edits.edit_shot(project_dir, int(body.get("scene", -1)), int(body.get("shot", -1)),
+                             body.get("change") or {}, own_file=own)
+    except ValueError as e:
+        raise UserError(str(e))
+    return api_shots(body)
+
+
+def api_shots_revert(body):
+    project_dir = _editable_project(body)
+    shot_edits.revert_scene(project_dir, int(body.get("scene", -1)))
+    return api_shots(body)
+
+
+def api_shots_preview(body):
+    """A short preview of a diagram, before using it."""
+    import diagrams
+    spec = body.get("diagram") or {}
+    try:
+        spec = shot_edits._clean_diagram(spec)
+    except ValueError as e:
+        raise UserError(str(e))
+    out = os.path.join(WORKSPACE, "previews", f"diagram_{uuid.uuid4().hex[:8]}.mp4")
+    diagrams.render(spec, out, 4.0)
+    return {"url": file_url(out)}
+
+
+def api_shots_apply(body):
+    """Remakes what changed: AI shots on the cluster (then finished here), or just finishes here."""
+    project_id = body.get("project_id", "")
+    project_dir = _editable_project(body)
+    opts = _last_opts(project_id)
+    if not opts:
+        raise UserError("Studio doesn't know this video's settings (voice, grade...). "
+                        "Make it again from the start card instead.")
+    if shot_edits.needs_cluster(project_dir):
+        if not cluster.state()["connected"]:
+            raise UserError("Some changed shots need the cluster. Connect Studio to the cluster first.")
+        title = re.sub(r"_\d{8}-\d{6}$", "", project_id).replace("_", " ")
+        try:
+            it = cluster_queue.add(project_id, project_dir, f"{title}: edited shots", opts)
+        except ValueError as e:
+            raise UserError(str(e))
+        return {"queued": {k: it[k] for k in ("id", "state", "detail", "title")}}
+    with JOBS_LOCK:
+        busy = [j for j in JOBS.values() if j.kind in ("generate", "cluster_finish") and j.status == "running"]
+    if busy:
+        raise UserError("Studio is already making a video. Try again when it's done.")
+    job = start_cluster_finish(project_id, opts)
+    return {"job": job.id}
 
 
 def api_cluster_queue_action(body):
@@ -1905,6 +1997,11 @@ POST_ROUTES = {
     "/api/server/pack": api_server_pack,
     "/api/cluster/state": api_cluster_state,
     "/api/cluster/queue": api_cluster_queue_action,
+    "/api/shots": api_shots,
+    "/api/shots/edit": api_shots_edit,
+    "/api/shots/revert": api_shots_revert,
+    "/api/shots/preview": api_shots_preview,
+    "/api/shots/apply": api_shots_apply,
     "/api/phone": api_phone_action,
     "/api/cluster/save": api_cluster_save,
     "/api/cluster/connect": api_cluster_connect,
