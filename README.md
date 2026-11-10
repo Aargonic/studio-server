@@ -287,7 +287,7 @@ To keep it on your taskbar: while it's open, right-click its taskbar icon →
    - **AI video**: Wan2.1 through ComfyUI. ComfyUI must be running (the
      pill at the top right shows its status), and your
      `wan_t2v_workflow.json` export must be in this folder.
-   - **Stock photos**: Pexels/Pixabay/Archive.org. Needs a Pexels key.
+   - **Stock** (quick draft): stock video clips from Pexels/Pixabay, photos where no clip fits. Needs a Pexels key.
    - **Quick test**: coloured placeholders, to check voice and timing fast.
    - **Style** (AI video only): press **Change** to pick how every clip
      is drawn. There are 36 looks in four groups (Drawing, Illustration,
