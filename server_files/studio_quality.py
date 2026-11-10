@@ -45,7 +45,18 @@ M = {   # model files (all fetched by download_models.sh)
     "wan_vae": "wan_2.1_vae.safetensors",
     "sfx_ckpt": "stable_audio_3_medium.safetensors",
     "sfx_clip": "t5gemma_b_b_ul2.safetensors",
+    "s2v_unet": "wan2.2_s2v_14B_fp8_scaled.safetensors",          # presenter: lip-synced talking head
+    "s2v_audio": "wav2vec2_large_english_fp16.safetensors",
+    "s2v_lora": "wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors",
 }
+S2V_W, S2V_H, S2V_CHUNK = 832, 480, 77      # the presenter is made in pieces of 77 frames (4.8 s)
+S2V_MAX_CHUNKS = 14                         # about 67 s; longer scenes hold the last frame
+PRESENTER_LOOK = ("Photorealistic medium shot of a friendly female science presenter in her mid thirties, dark "
+                  "shoulder-length hair, navy blazer over a white top, standing in a modern TV studio with soft warm "
+                  "key light and a softly blurred background of glowing screens, looking straight into the camera "
+                  "with a warm natural smile, 50mm lens, shallow depth of field")
+PRESENTER_MOTION = ("A presenter talks to the camera, natural head movement and small hand gestures, warm "
+                    "expression, steady camera")
 IMG_W, IMG_H = 1664, 928          # Qwen-Image's own 16:9 size
 VID_W, VID_H, VID_FRAMES, VID_FPS = 1280, 720, 81, 16
 
@@ -234,6 +245,64 @@ def i2v_graph(image_name: str, prompt: str, seed: int, fast: bool, prefix: str, 
     return g
 
 
+def s2v_graph(image_name: str, audio_name: str, prompt: str, seed: int, chunks: int, prefix: str) -> dict:
+    """Wan 2.2 S2V: the picture of a person speaks the audio (lip-synced), 4-step, `chunks` x 77 frames.
+    Same wiring as ComfyUI's video_wan2_2_14B_s2v template, with as many extend pieces as needed."""
+    g = {
+        "37": {"class_type": "UNETLoader", "inputs": {"unet_name": M["s2v_unet"], "weight_dtype": "default"}},
+        "38": {"class_type": "CLIPLoader", "inputs": {"clip_name": M["wan_clip"], "type": "wan", "device": "default"}},
+        "39": {"class_type": "VAELoader", "inputs": {"vae_name": M["wan_vae"]}},
+        "57": {"class_type": "AudioEncoderLoader", "inputs": {"audio_encoder_name": M["s2v_audio"]}},
+        "107": {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": M["s2v_lora"], "strength_model": 1,
+                                                                "model": ["37", 0]}},
+        "54": {"class_type": "ModelSamplingSD3", "inputs": {"shift": 8, "model": ["107", 0]}},
+        "52": {"class_type": "LoadImage", "inputs": {"image": image_name}},
+        "58": {"class_type": "LoadAudio", "inputs": {"audio": audio_name}},
+        "56": {"class_type": "AudioEncoderEncode", "inputs": {"audio_encoder": ["57", 0], "audio": ["58", 0]}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["38", 0]}},
+        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": WAN_NEG, "clip": ["38", 0]}},
+        "93": {"class_type": "WanSoundImageToVideo", "inputs": {
+            "width": S2V_W, "height": S2V_H, "length": S2V_CHUNK, "batch_size": 1, "positive": ["6", 0],
+            "negative": ["7", 0], "vae": ["39", 0], "audio_encoder_output": ["56", 0], "ref_image": ["52", 0]}},
+    }
+
+    def sampler(src, k):
+        return {"class_type": "KSampler", "inputs": {
+            "seed": (seed + k) % (2 ** 48), "steps": 4, "cfg": 1.0, "sampler_name": "uni_pc", "scheduler": "simple",
+            "denoise": 1, "model": ["54", 0], "positive": [src, 0], "negative": [src, 1], "latent_image": [src, 2]}}
+
+    g["3"] = sampler("93", 0)
+    so_far = ["3", 0]
+    for k in range(1, max(1, int(chunks))):
+        g[f"x{k}"] = {"class_type": "WanSoundImageToVideoExtend", "inputs": {
+            "length": S2V_CHUNK, "positive": ["6", 0], "negative": ["7", 0], "vae": ["39", 0],
+            "video_latent": so_far, "audio_encoder_output": ["56", 0], "ref_image": ["52", 0]}}
+        g[f"k{k}"] = sampler(f"x{k}", k)
+        g[f"c{k}"] = {"class_type": "LatentConcat", "inputs": {"dim": "t", "samples1": so_far, "samples2": [f"k{k}", 0]}}
+        so_far = [f"c{k}", 0]
+    g.update({
+        "94": {"class_type": "LatentCut", "inputs": {"dim": "t", "index": 0, "amount": 1, "samples": so_far}},
+        "95": {"class_type": "LatentConcat", "inputs": {"dim": "t", "samples1": ["94", 0], "samples2": so_far}},
+        "80": {"class_type": "VAEDecode", "inputs": {"samples": ["95", 0], "vae": ["39", 0]}},
+        "96": {"class_type": "ImageFromBatch", "inputs": {"batch_index": 3, "length": 4096, "image": ["80", 0]}},
+        "82": {"class_type": "CreateVideo", "inputs": {"fps": float(VID_FPS), "images": ["96", 0]}},
+        "113": {"class_type": "SaveVideo", "inputs": {"filename_prefix": prefix, "format": "auto", "codec": "auto",
+                                                      "video": ["82", 0]}},
+    })
+    return g
+
+
+def _file_hash(path: str) -> str:
+    with open(path, "rb") as f:
+        return hashlib.sha1(f.read()).hexdigest()[:16]
+
+
+def _wav_seconds(path: str) -> float:
+    import wave
+    with wave.open(path, "rb") as w:
+        return w.getnframes() / float(w.getframerate() or 1)
+
+
 def sfx_graph(prompt: str, seconds: float, seed: int, prefix: str) -> dict:
     return {
         "50": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": M["sfx_ckpt"]}},
@@ -374,6 +443,8 @@ def run(server, settings, results, timeout, log) -> int:
 
     mix = settings.get("mix") or {}
     rules = "\n".join([MIX_DIAGRAM] * bool(mix.get("diagrams")) + [MIX_STOCK] * bool(mix.get("stock")))
+    presenter = settings.get("presenter") or {}
+    presenter_scenes = {int(x) for x in presenter.get("scenes") or []}
     recent = []                 # subjects of the latest shots, so the next scene shows something else
     last_diagram = -99          # scene of the latest diagram, to space them out
     plans = {}
@@ -391,6 +462,9 @@ def run(server, settings, results, timeout, log) -> int:
         hp = _h(hp_v1, "plan-v3", rules, recent[-10:], overused, diagram_ok) if mix else hp_v1
         plan = None
         override = (settings.get("plan_overrides") or {}).get(str(i))
+        if not override and i in presenter_scenes:      # the presenter speaks this whole scene to camera
+            override = {"shots": [{"kind": "presenter", "subject": "presenter", "image": "", "motion": ""}],
+                        "sfx": "quiet studio room tone"}
         if fresh(f"plan/{i}", hp_v1, path):     # planned by an earlier version: keep it, don't redo the film
             hp = hp_v1
         if override and isinstance(override.get("shots"), list) and override["shots"]:
@@ -452,7 +526,8 @@ def run(server, settings, results, timeout, log) -> int:
                 json.dump(plan, f, indent=1, ensure_ascii=False)
             remember(f"plan/{i}", hp)
         plans[i] = plan
-        recent += [str(x.get("subject") or x.get("image", "")[:60]) for x in plan["shots"] if x.get("kind") != "diagram"]
+        recent += [str(x.get("subject") or x.get("image", "")[:60]) for x in plan["shots"]
+                   if x.get("kind") not in ("diagram", "presenter")]
         if any(x.get("kind") == "diagram" for x in plan["shots"]):
             last_diagram = k
         kinds = [x.get("kind", "ai") for x in plan["shots"]]
@@ -463,12 +538,45 @@ def run(server, settings, results, timeout, log) -> int:
         log(f"Plan only: {sum(len(p['shots']) for p in plans.values())} shot(s) planned")
         return 0
 
+    if any(x.get("kind") == "presenter" for pl in plans.values() for x in pl["shots"]):
+        missing = R.missing_models(server, s2v_graph("x", "x", "", 0, 1, "x"))
+        if missing:
+            log("ERROR: the presenter needs these model files, which this ComfyUI doesn't have:")
+            for m in missing:
+                log(f"    {m}")
+            log("Run:  bash download_models.sh   (then start this job again)")
+            return 2
+
     # 2. Stills --------------------------------------------------------------
     stills = {}
     for s in scenes:
         i = s["index"]
         for j, shot in enumerate(plans[i]["shots"]):
             stem = f"scene_{i:03d}_s{j}"
+            if shot.get("kind") == "presenter":
+                # One portrait for the whole film: your own picture if the job has one, else drawn once
+                path = find(HERE, "presenter_ref", (".png", ".jpg", ".jpeg", ".webp"))
+                if path:
+                    hs = _h("own portrait", _file_hash(path))
+                else:
+                    look = str(presenter.get("prompt") or "").strip() or PRESENTER_LOOK
+                    hs = _h(look, fast, M["img_unet"], int(presenter.get("take") or 0))
+                    path = find(os.path.join(results, "stills"), "presenter", (".png", ".jpg", ".webp"))
+                    if not fresh("still/presenter", hs, path):
+                        doing("drawing the presenter")
+                        out, err = R.run_prompt(server, image_graph(look, _seed("img", hs), fast, "studio_q/presenter"),
+                                                timeout)
+                        path = R.fetch_output(server, out, os.path.join(results, "stills", "presenter"),
+                                              (".png", ".jpg", ".webp")) if out else None
+                        if not path:
+                            log(f"Scene {i}: the presenter's picture FAILED - {err or 'no image saved'}")
+                            failed.append(i)
+                            step(f"scene {i + 1}: presenter picture failed")
+                            continue
+                        remember("still/presenter", hs)
+                stills[stem] = (path, hs)
+                step(f"scene {i + 1}: presenter picture ready")
+                continue
             if shot.get("kind", "ai") != "ai":
                 step(f"scene {i + 1} shot {j + 1}: {shot['kind']} - made on your PC")
                 continue
@@ -501,6 +609,39 @@ def run(server, settings, results, timeout, log) -> int:
                      ("made on your PC" if shot.get("kind", "ai") != "ai" else "skipped (no still)"))
                 continue
             still, hs = stills[stem]
+            if shot.get("kind") == "presenter":
+                audio = os.path.join(HERE, "audio", f"scene_{i:03d}.wav")
+                if not os.path.isfile(audio):
+                    log(f"Scene {i}: the presenter has no narration to speak (audio/scene_{i:03d}.wav is missing)")
+                    failed.append(i)
+                    step(f"scene {i + 1}: presenter skipped")
+                    continue
+                secs = _wav_seconds(audio)
+                chunks = max(1, min(S2V_MAX_CHUNKS, -(-int(secs * VID_FPS + 1) // S2V_CHUNK)))
+                hv = _h(hs, _file_hash(audio), "s2v", M["s2v_unet"], S2V_W, S2V_H, chunks, int(shot.get("take") or 0))
+                path = find(os.path.join(results, "raw"), stem, R.VIDEO_EXTS)
+                if not fresh(f"raw/{stem}", hv, path):
+                    doing(f"presenter speaking scene {i + 1} ({secs:.0f} s of narration, {chunks} piece(s))")
+                    t0 = time.time()
+                    path, err = None, None
+                    try:
+                        out, err = R.run_prompt(server, s2v_graph(R.upload(server, still), R.upload(server, audio),
+                                                                  PRESENTER_MOTION, _seed("s2v", hv), chunks,
+                                                                  f"studio_q/{stem}"), timeout)
+                        if out:
+                            path = R.fetch_output(server, out, os.path.join(results, "raw", stem), R.VIDEO_EXTS)
+                    except Exception as e:  # noqa: BLE001
+                        err = str(e)
+                    if not path:
+                        log(f"Scene {i}: the presenter FAILED - {err or 'no video saved'}")
+                        failed.append(i)
+                        step(f"scene {i + 1}: presenter failed")
+                        continue
+                    remember(f"raw/{stem}", hv)
+                    log(f"Scene {i}: presenter made in {time.time() - t0:.0f} s")
+                raws[stem] = (path, hv)
+                step(f"scene {i + 1}: presenter speaking")
+                continue
             motion = f"{shot.get('motion', '')} {shot['image'][:400]}".strip()
             hv = _h(hs, motion, fast, M["i2v_high"])
             path = find(os.path.join(results, "raw"), stem, R.VIDEO_EXTS)
@@ -551,7 +692,8 @@ def run(server, settings, results, timeout, log) -> int:
     for n_ in p.get("notes", []):
         log(f"Note: {n_}")
     ek = enhance.key_for(p)
-    pc_shots = sum(1 for pl in plans.values() for x in pl["shots"] if x.get("kind", "ai") != "ai")
+    pc_shots = sum(1 for pl in plans.values() for x in pl["shots"]
+                   if x.get("kind", "ai") not in ("ai", "presenter"))
     for _ in range(pc_shots):
         step("diagram/stock shot: nothing to upscale")
     for stem, (raw, hv) in sorted(raws.items()):

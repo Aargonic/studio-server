@@ -36,9 +36,11 @@ GAP_SECONDS = 0.4  # short silence after each scene
 
 
 def generate_narration(script_path: str, out_dir: str, voice: str = "af_heart",
-                        lang_code: str = "a", pauses: dict = None):
+                        lang_code: str = "a", pauses: dict = None, only=None):
     """pauses: {scene index: seconds of silence before it} - room for music
-    to play on its own (index len(scenes) = after the last scene)."""
+    to play on its own (index len(scenes) = after the last scene).
+    only: voice just these scenes (for the presenter, ahead of the rest) and stop."""
+    only = None if only is None else {int(x) for x in only}
     pauses = {int(k): float(v) for k, v in (pauses or {}).items() if float(v) > 0}
     os.makedirs(out_dir, exist_ok=True)
     scenes = load_scenes(script_path)
@@ -75,6 +77,8 @@ def generate_narration(script_path: str, out_dir: str, voice: str = "af_heart",
         todo = []
         for i, scene_text in enumerate(scenes):
             path = os.path.join(out_dir, f"scene_{i:03d}.wav")
+            if only is not None and i not in only:
+                continue
             if not (cache.get(str(i)) == key_for(scene_text) and os.path.isfile(path)):
                 todo.append({"i": i, "text": scene_text, "out": path, "label": f"{i + 1}/{len(scenes)}"})
         if todo:
@@ -101,6 +105,8 @@ def generate_narration(script_path: str, out_dir: str, voice: str = "af_heart",
     clock = 0.0
 
     for i, scene_text in enumerate(scenes):
+        if only is not None and i not in only:
+            continue
         lead = pauses.get(i, 0.0)
         if lead:
             full_audio_chunks.append(np.zeros(int(SAMPLE_RATE * lead), dtype=np.float32))
@@ -137,6 +143,9 @@ def generate_narration(script_path: str, out_dir: str, voice: str = "af_heart",
         # small silence gap between scenes
         full_audio_chunks.append(np.zeros(int(SAMPLE_RATE * GAP_SECONDS), dtype=np.float32))
 
+    if only is not None:
+        return {"scene_files": scene_files}
+
     tail = pauses.get(len(scenes), 0.0)
     if tail:  # music plays out over the last picture
         full_audio_chunks.append(np.zeros(int(SAMPLE_RATE * tail), dtype=np.float32))
@@ -169,4 +178,6 @@ def generate_narration(script_path: str, out_dir: str, voice: str = "af_heart",
 if __name__ == "__main__":
     script_path = sys.argv[1] if len(sys.argv) > 1 else "example_script.txt"
     out_dir = sys.argv[2] if len(sys.argv) > 2 else "output/audio"
-    generate_narration(script_path, out_dir)
+    # python tts_kokoro.py script.txt out_dir [voice] [scenes "0,7"]
+    generate_narration(script_path, out_dir, voice=sys.argv[3] if len(sys.argv) > 3 else "af_heart",
+                       only=[int(x) for x in sys.argv[4].split(",")] if len(sys.argv) > 4 else None)

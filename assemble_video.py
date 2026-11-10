@@ -157,6 +157,14 @@ def scene_piece(i: int, media: str, length: float, out: str, cache_dir: str,
          "-frames:v", str(frames), *ENC, out])
 
 
+def presenter_piece(media: str, length: float, out: str, lead: float):
+    """A presenter speaking the narration: played at its own speed (never slowed or looped, or the lips
+    would drift), starting `lead` seconds in - the first frame is held until then, the last one after."""
+    run(["-i", media, "-an", "-vf",
+         f"fps={FPS},tpad=start_mode=clone:start_duration={max(0.0, lead):.3f}:stop_mode=clone:stop_duration=60,{_fit()}",
+         "-t", f"{length:.3f}", *ENC, out])
+
+
 def find_media(media_dir: str, i: int):
     """Scene i's media: a list of shots (scene_000_s0.mp4, scene_000_s1.mp4 ...)
     when the cluster made several, otherwise the single scene_000.* file."""
@@ -307,8 +315,21 @@ def assemble(scene_durations: list, media_dir: str, narration_path: str,
     lengths = [(last[i] - base[i] + 2) / FPS for i in range(n)]      # +2 frames of margin
     pieces = [os.path.join(work, f"scene_{i:03d}.mp4") for i in range(n)]
 
+    speaking, lead_in = set(), {}
+    try:     # presenter scenes (pc_shots.fill lists them) and when their words start
+        with open(os.path.join(media_dir, "_presenter.json"), encoding="utf-8") as f:
+            speaking = {int(x) for x in json.load(f)}
+        with open(os.path.join(os.path.dirname(narration_path), "timeline.json"), encoding="utf-8") as f:
+            tl = json.load(f)
+        lead_in = {i: max(0.0, tl["speech"][i][0] - tl["starts"][i]) for i in range(min(n, len(tl["speech"])))}
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        pass
+
     def make(i):
         media = None if placeholder else find_media(media_dir, i)
+        if i in speaking and isinstance(media, list) and media:
+            presenter_piece(media[0], lengths[i], pieces[i], (grid[i] - base[i]) / FPS + lead_in.get(i, 0.0))
+            return i
         if media is None and not placeholder:
             print(f"[Assemble] No media found for scene {i}, using a placeholder.", flush=True)
         if isinstance(media, list):

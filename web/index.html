@@ -316,6 +316,16 @@
                       </div>
                       <label class="toggle full-row" id="cl-mix-row"><span class="tl">Mix in diagrams and stock footage<small id="cl-mix-hint"></small></span>
                         <input type="checkbox" id="cl-mix" checked><span class="sw"></span></label>
+                      <div id="cl-presenter-row">
+                        <label class="field"><span>Presenter</span><select class="input" id="cl-presenter">
+                          <option value="off">No presenter</option>
+                          <option value="intro">Speaks the first scene</option>
+                          <option value="both">Speaks the first and last scene</option></select>
+                          <span class="hint">A person talking to the camera, lip-synced to the narration (about 4 minutes of GPU time per 5 seconds). Add more presenter scenes later with Edit shots.</span></label>
+                        <label class="field" id="cl-presenter-look-f"><span>What the presenter looks like (optional)</span>
+                          <textarea class="input" id="cl-presenter-look" rows="2" placeholder="A friendly woman in her thirties, navy blazer, modern TV studio, looking into the camera"></textarea>
+                          <span class="hint">Or save your own picture as <code>presenter.png</code> in the Studio folder to use that person.</span></label>
+                      </div>
                       <span class="hint" id="cl-quality-hint"></span>
                       <span class="hint cl-flow" id="cl-flow">Press go and the video joins the cluster queue as its own Slurm job: Studio uploads it, runs <code>sbatch</code>, downloads the results when the job ends, then adds the voice, music, sound and grade here. Load the next script and press go again to queue more.</span>
                     </div>
@@ -725,6 +735,7 @@ bash run_server.sh</pre>
           <div class="segmented se-kind" id="se-kind" role="radiogroup" aria-label="Shot type">
             <button data-k="ai" type="button">AI</button><button data-k="diagram" type="button">Diagram</button>
             <button data-k="stock" type="button">Stock</button><button data-k="own" type="button">My clip</button>
+            <button data-k="presenter" type="button">Presenter</button>
           </div>
           <div data-for="ai">
             <label class="field full"><span>Picture</span><textarea class="input" id="se-image" rows="6"></textarea>
@@ -757,6 +768,12 @@ bash run_server.sh</pre>
             <div class="btn-row"><button class="btn primary" id="se-own-pick" type="button">Choose a video or picture</button></div>
             <input type="file" id="se-own-input" accept="video/*,image/*" hidden>
             <span class="hint">A picture gets a slow push-in. Either is fitted to the shot's length.</span>
+          </div>
+          <div data-for="presenter" hidden>
+            <span class="hint">A person speaks this scene's narration to the camera, lip-synced. The presenter takes the whole scene, so its other shots are dropped. Made on the cluster: about 4 minutes per 5 seconds of narration.</span>
+            <div class="btn-row"><button class="btn primary" id="se-save-presenter" type="button">Presenter speaks this scene</button>
+              <button class="btn ghost" id="se-reroll-presenter" type="button">Re-roll</button></div>
+            <span class="hint">Changing this scene's words or the voice afterwards means making the presenter again.</span>
           </div>
           <button class="btn link" id="se-revert" type="button" hidden>Undo my changes in this scene</button>
         </div>

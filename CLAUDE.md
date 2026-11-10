@@ -22,6 +22,10 @@ made on a Slurm GPU cluster, everything else is finished on this PC.
 - `server_files\` — what runs ON the cluster: `studio_job.sbatch`, `run_server.sh`,
   `studio_server_run.py` (ComfyUI runner, skips finished scenes), `studio_quality.py` ("Best" mode:
   Qwen3.5 shot planner → Qwen-Image stills → Wan 2.2 I2V → SeedVR2 upscale → Stable Audio SFX).
+- Presenter shots (kind `presenter`, one per scene): `server_pack._presenter_audio` voices those scenes at pack
+  time and ships `audio/scene_NNN.wav` (+ optional `presenter_ref.*` from `presenter.png` in this folder);
+  `studio_quality.s2v_graph` lip-syncs on the cluster; `pc_shots.fill` writes `media/_presenter.json` and
+  `assemble_video.presenter_piece` places the clip unstretched. The TTS cache keeps the audio identical.
 - `tts_chatterbox.py` — Chatterbox voice; runs under its own env `voice_env\` (gitignored, different torch),
   started by `tts_kokoro.py` as a subprocess. Voice ids `chatterbox` / `chatterbox:<name>` (sample in `voices\`).
 - Local pipeline steps: `tts_kokoro.py`, `fetch_media.py`, `enhance.py`, `music.py`, `onscreen.py`,

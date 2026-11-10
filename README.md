@@ -120,6 +120,20 @@ notifications off, scans a new code, or forgets this PC. To rebuild the app
 after changing it: `cd phone_app`, then `gradlew.bat assembleDebug`, and copy
 `app\build\outputs\apk\debug\app-debug.apk` to `phone_app\StudioServer.apk`.
 
+**Presenter.** With **Best** quality, the **Presenter** list on the start card
+adds a person talking to the camera, lip-synced to the narration: for the first
+scene, or the first and last. You can describe what the presenter looks like,
+or save your own picture as `presenter.png` (or `.jpg`) in the Studio folder to
+use that person; only use pictures of people who agreed to it. To have the
+presenter speak any other scene, open **Edit shots** on the finished video,
+pick a shot in that scene and choose **Presenter**: the presenter takes the
+whole scene. Studio voices those scenes before sending the job, the cluster
+makes the talking clip (Wan 2.2 S2V, about 4 minutes of GPU time per 5 seconds
+of narration, then upscaling), and the PC plays it at its true speed so the
+lips stay in time. If you change that scene's words or the voice afterwards,
+the presenter has to be made again (**Edit shots** → **Re-roll**). Scenes
+longer than about a minute hold the last frame for the rest.
+
 **Chatterbox voice.** At the bottom of the **Voice** list is **Chatterbox**, a
 more natural, expressive narrator than the Kokoro voices. It is slower (roughly
 as long to make as the narration lasts, on this PC's graphics card) and uses

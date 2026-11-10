@@ -8,6 +8,7 @@ never wipes them. A shot can become:
   diagram  an animated diagram (diagrams.py)                      - made on this PC
   stock    stock footage for a search                             - made on this PC
   own      your own video or picture                              - used as it is
+  presenter  a person speaking the scene's narration to camera    - made on the cluster (the whole scene)
 The cluster gets the edited scenes as "plan_overrides" and remakes only shots whose prompt or
 take changed (everything else is cached there). PC-only changes just need the video finished again.
 """
@@ -19,7 +20,7 @@ import subprocess
 import diagrams
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-KINDS = ("ai", "diagram", "stock", "own")
+KINDS = ("ai", "diagram", "stock", "own", "presenter")
 VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v")
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 
@@ -143,7 +144,16 @@ def edit_shot(project_dir, i: int, j: int, change: dict, own_file: str = None) -
     if kind not in KINDS:
         raise ValueError("Unknown shot type.")
     new = {"kind": kind, "subject": str(change.get("subject") or old.get("subject") or "")[:80]}
-    if kind == "ai":
+    if kind == "presenter":
+        # The presenter speaks the whole scene, so the scene becomes this one shot
+        take = int(old.get("take") or 0) if old.get("kind") == "presenter" else 0
+        new = {"kind": "presenter", "subject": "presenter", "image": "", "motion": ""}
+        if change.get("reroll"):
+            new["take"] = take + 1
+        elif take:
+            new["take"] = take
+        shots, j = [new], 0
+    elif kind == "ai":
         new["image"] = str(change.get("image") if change.get("image") is not None else old.get("image", "")).strip()
         new["motion"] = str(change.get("motion") if change.get("motion") is not None else old.get("motion", "")).strip()
         if not new["image"]:
@@ -207,7 +217,7 @@ def needs_cluster(project_dir) -> list:
         i = int(key)
         base = cluster_plan(project_dir, i).get("shots") or []
         for j, sh in enumerate(edit.get("shots") or []):
-            if sh.get("kind", "ai") != "ai":
+            if sh.get("kind", "ai") not in ("ai", "presenter"):
                 continue
             b = base[j] if j < len(base) else {}
             stem = f"scene_{i:03d}_s{j}"

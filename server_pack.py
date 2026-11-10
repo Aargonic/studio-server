@@ -52,6 +52,8 @@ MODEL_URLS = {
     "seedvr2_7b_fp16.safetensors": ("diffusion_models", "https://huggingface.co/Comfy-Org/SeedVR2/resolve/main/diffusion_models/seedvr2_7b_fp16.safetensors"),
     "stable_audio_3_medium.safetensors": ("checkpoints", "https://huggingface.co/Comfy-Org/stable-audio-3/resolve/main/checkpoints/stable_audio_3_medium.safetensors"),
     "t5gemma_b_b_ul2.safetensors": ("text_encoders", "https://huggingface.co/Comfy-Org/stable-audio-3/resolve/main/text_encoders/t5gemma_b_b_ul2.safetensors"),
+    "wan2.2_s2v_14B_fp8_scaled.safetensors": ("diffusion_models", f"{_W22}/diffusion_models/wan2.2_s2v_14B_fp8_scaled.safetensors"),
+    "wav2vec2_large_english_fp16.safetensors": ("audio_encoders", f"{_W22}/audio_encoders/wav2vec2_large_english_fp16.safetensors"),
     "film_net_fp16.safetensors": ("frame_interpolation", "https://huggingface.co/Comfy-Org/frame_interpolation/resolve/main/frame_interpolation/film_net_fp16.safetensors"),
 }
 LOADER_KEYS = {"UNETLoader": "unet_name", "CLIPLoader": "clip_name", "VAELoader": "vae_name",
@@ -153,9 +155,54 @@ Not on Slurm? On a machine with the GPU and ComfyUI you can run
 QUALITY_SHOT_SECONDS = 7.0      # a 5 s clip covers up to ~7 s of narration; longer scenes get more shots
 
 
+PRESENTER_TAIL = 1.5      # seconds of quiet after the words, so the presenter doesn't freeze at the cut
+
+
+def presenter_portrait() -> str | None:
+    """Your own presenter picture (presenter.png / .jpg in the Studio folder), if there is one."""
+    for ext in (".png", ".jpg", ".jpeg", ".webp"):
+        p = os.path.join(ROOT, "presenter" + ext)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def _presenter_audio(project_dir: str, scenes: list, voice: str) -> dict:
+    """The narration of the scenes the presenter speaks, voiced now so the cluster can lip-sync to it.
+    Finishing the video reuses these exact recordings. Returns {scene: wav bytes}."""
+    import io
+    import sys
+    import wave
+    import subprocess
+    audio_dir = os.path.join(project_dir, "output", "audio")
+    exe = sys.executable
+    if os.path.basename(exe).lower() == "pythonw.exe":
+        exe = os.path.join(os.path.dirname(exe), "python.exe")
+    r = subprocess.run([exe, os.path.join(ROOT, "tts_kokoro.py"), os.path.join(project_dir, "script.txt"),
+                        audio_dir, voice or "af_heart", ",".join(str(i) for i in scenes)],
+                       capture_output=True, text=True, errors="replace", cwd=ROOT,
+                       env=dict(os.environ, PYTHONIOENCODING="utf-8"),
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0)
+    out = {}
+    for i in scenes:
+        path = os.path.join(audio_dir, f"scene_{i:03d}.wav")
+        if r.returncode != 0 or not os.path.isfile(path):
+            raise ValueError("The presenter's narration couldn't be made: "
+                             + ((r.stderr or r.stdout or "").strip().splitlines() or ["unknown error"])[-1][:300])
+        with wave.open(path, "rb") as w:
+            params, frames = w.getparams(), w.readframes(w.getnframes())
+        quiet = b"\x00" * (int(params.framerate * PRESENTER_TAIL) * params.sampwidth * params.nchannels)
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setparams(params)
+            w.writeframes(frames + quiet)
+        out[i] = buf.getvalue()
+    return out
+
+
 def make_quality_pack(project_dir: str, style: str, upscale: str = "best", smooth: bool = True,
                       speed: str = "full", sfx: bool = True, resolution: str = "1080p",
-                      mix: dict = None) -> dict:
+                      mix: dict = None, presenter: dict = None, voice: str = None) -> dict:
     """Job zip for the cluster's "Best quality" pipeline (see server_files/studio_quality.py):
     the scene texts go in, the cluster plans, draws, animates, upscales and adds sound."""
     import math
@@ -192,6 +239,22 @@ def make_quality_pack(project_dir: str, style: str, upscale: str = "best", smoot
     edited = shot_edits.overrides(project_dir)
     if edited:                          # scenes changed in the shot editor: the cluster uses these as they are
         settings["plan_overrides"] = edited
+    # Presenter: a person speaking a whole scene to camera, lip-synced to that scene's narration
+    where = (presenter or {}).get("where") or "off"
+    auto = [i for i in ({"intro": [0], "both": [0, len(scenes) - 1]}.get(where) or []) if str(i) not in edited]
+    speaking = sorted(set(auto) | {int(k) for k, e in edited.items()
+                                   if any(x.get("kind") == "presenter" for x in e.get("shots") or [])})
+    speech, portrait = {}, None
+    if speaking:
+        speech = _presenter_audio(project_dir, speaking, voice)
+        portrait = presenter_portrait()
+        for i in auto:
+            scenes[i]["shots"] = 1
+        settings["presenter"] = {"scenes": sorted(set(auto)), "prompt": str((presenter or {}).get("look") or "").strip()[:700],
+                                 "audio": {str(i): hashlib.sha1(b).hexdigest()[:16] for i, b in speech.items()}}
+        if portrait:
+            with open(portrait, "rb") as f:
+                settings["presenter"]["own_picture"] = hashlib.sha1(f.read()).hexdigest()[:16]
     sig = hashlib.sha1(json.dumps({k: v for k, v in settings.items() if k != "pack_id"},
                                   sort_keys=True).encode("utf-8")).hexdigest()[:20]
     sys_path_added = False
@@ -216,7 +279,15 @@ def make_quality_pack(project_dir: str, style: str, upscale: str = "best", smoot
         models += ["film_net_fp16.safetensors"]
     if sfx:
         models += [q.M["sfx_ckpt"], q.M["sfx_clip"]]
+    if speaking:
+        models += [q.M["s2v_unet"], q.M["s2v_audio"], q.M["s2v_lora"]]
+        if not portrait:
+            models += [q.M["img_lora"]] if speed == "fast" else []
     with zipfile.ZipFile(zpath + ".part", "w", zipfile.ZIP_DEFLATED) as z:
+        for i, wav in speech.items():
+            z.writestr(f"{folder}/audio/scene_{i:03d}.wav", wav)
+        if speaking and portrait:
+            z.write(portrait, f"{folder}/presenter_ref{os.path.splitext(portrait)[1].lower()}")
         z.writestr(f"{folder}/settings.json", json.dumps(settings, indent=1, ensure_ascii=False))
         z.writestr(f"{folder}/download_models.sh", _download_script(list(dict.fromkeys(models))))
         z.writestr(f"{folder}/README.txt", _readme(len(scenes), folder))

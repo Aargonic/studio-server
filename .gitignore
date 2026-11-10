@@ -23,3 +23,7 @@ __pycache__/
 # Chatterbox voice: its own Python environment, and your own voice samples
 voice_env/
 voices/
+presenter.png
+presenter.jpg
+presenter.jpeg
+presenter.webp

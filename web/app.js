@@ -237,6 +237,7 @@ function shotLabel(sh) {
   if (sh.kind === "diagram") return `${sh.diagram?.type || ""} diagram`;
   if (sh.kind === "stock") return sh.stock_query || "stock";
   if (sh.kind === "own") return sh.file_name || "your clip";
+  if (sh.kind === "presenter") return "presenter speaks this scene";
   return sh.subject || (sh.image || "").slice(0, 40);
 }
 
@@ -253,7 +254,7 @@ function renderShots() {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "se-shot" + (SE.sel && SE.sel.scene === sc.index && SE.sel.shot === sh.index ? " on" : "");
-      b.innerHTML = (sh.thumb ? `<img alt="" loading="lazy">` : `<div class="ph">${sh.kind === "ai" ? "not made yet" : "made when finishing"}</div>`)
+      b.innerHTML = (sh.thumb ? `<img alt="" loading="lazy">` : `<div class="ph">${sh.kind === "ai" || sh.kind === "presenter" ? "not made yet" : "made when finishing"}</div>`)
         + `<span><i class="${sh.changed ? "chg" : ""}">${sh.changed ? "changed" : sh.kind}</i></span>`;
       if (sh.thumb) b.querySelector("img").src = sh.thumb;
       b.querySelector("span").append(document.createTextNode(shotLabel(sh)));
@@ -330,7 +331,9 @@ async function saveShot(change, uploadId) {
   try {
     const d = await api("/api/shots/edit", { project_id: SE.project, scene: SE.sel.scene, shot: SE.sel.shot, change,
                                             upload_id: uploadId || null });
-    SE.data = d; renderShots(); fillShotForm();
+    SE.data = d;
+    if (change.kind === "presenter") SE.sel.shot = 0;      // the scene is now that one shot
+    renderShots(); fillShotForm();
     toast("Shot changed. Press the button at the top when you're done.", "ok", 3500);
   } catch (e) { toast(e.message, "error", 7000); }
 }
@@ -355,6 +358,8 @@ function initShotEditor() {
     btn.disabled = false; btn.textContent = "Preview";
   });
   $("#se-save-stock").addEventListener("click", () => saveShot({ kind: "stock", stock_query: $("#se-stock").value }));
+  $("#se-save-presenter").addEventListener("click", () => saveShot({ kind: "presenter" }));
+  $("#se-reroll-presenter").addEventListener("click", () => saveShot({ kind: "presenter", reroll: true }));
   $("#se-own-pick").addEventListener("click", () => $("#se-own-input").click());
   $("#se-own-input").addEventListener("change", async (e) => {
     const f = e.target.files[0]; e.target.value = "";
@@ -726,6 +731,8 @@ async function startGeneration() {
       caption_style: $("#gen-capanim").checked ? "animated" : "plain",
       subtitles: $("#gen-subtitles").checked,
       mix: GEN.visuals === "server" && QL.quality === "best" && $("#cl-mix").checked,
+      presenter: GEN.visuals === "server" && QL.quality === "best" ? $("#cl-presenter").value : "off",
+      presenter_look: $("#cl-presenter-look").value,
       pexels_key: $("#gen-key").value.trim(),
     });
     if (r.queued) {
@@ -971,6 +978,8 @@ function applyClusterQuality() {
   $("#cl-speed-group").hidden = !best;
   $("#cl-sfx-group").hidden = !best;
   $("#cl-mix-row").hidden = !best;
+  $("#cl-presenter-row").hidden = !best;
+  $("#cl-presenter-look-f").hidden = $("#cl-presenter").value === "off";
   $("#cl-mix-hint").textContent = "The planner uses animated diagrams for how-it-works moments"
     + (INFO.pexels_key_set ? ", and stock footage for everyday things"
       : " (and stock footage too, once a Pexels key is entered under Stock photos)")
@@ -998,6 +1007,11 @@ function initClusterQuality() {
   const mix = $("#cl-mix");
   mix.checked = recall("studio.clMix") !== "0";
   mix.addEventListener("change", () => store("studio.clMix", mix.checked ? "1" : "0"));
+  const pres = $("#cl-presenter"), look = $("#cl-presenter-look");
+  if (["off", "intro", "both"].includes(recall("studio.clPresenter"))) pres.value = recall("studio.clPresenter");
+  look.value = recall("studio.clPresenterLook") || "";
+  pres.addEventListener("change", () => { store("studio.clPresenter", pres.value); applyClusterQuality(); });
+  look.addEventListener("change", () => store("studio.clPresenterLook", look.value));
   applyClusterQuality();
 }
 

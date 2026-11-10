@@ -85,6 +85,11 @@ def fill(media_dir: str, scene_durations: list, pexels_key: str = None, pixabay_
     except (OSError, ValueError):
         made = {}
     project_dir = os.path.dirname(os.path.abspath(media_dir))
+    # Scenes a presenter speaks: the video is put together without stretching those clips (lip sync)
+    speaking = [i for i in range(len(scene_durations))
+                if [s.get("kind") for s in shot_edits.scene_plan(project_dir, i).get("shots") or []] == ["presenter"]]
+    with open(os.path.join(media_dir, "_presenter.json"), "w", encoding="utf-8") as f:
+        json.dump(speaking, f)
     for i in range(len(scene_durations)):
         shots = shot_edits.scene_plan(project_dir, i).get("shots") or []
         if not shots:

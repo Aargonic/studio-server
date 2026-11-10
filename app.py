@@ -1475,6 +1475,9 @@ def api_generate(body):
             "upscale": upscale, "resolution": resolution, "auto_cluster": auto_cluster,
             "grade": grade, "grain": grain, "quality": quality, "speed": speed,
             "mix_diagrams": mix, "mix_stock": mix and bool(pexels),
+            "presenter": body.get("presenter") if quality == "best" and body.get("presenter") in ("intro", "both")
+            else "off",
+            "presenter_look": str(body.get("presenter_look") or "").strip()[:700],
             "sfx": sfx_level != "off", "sfx_level": sfx_level,
             "pixabay_key": (body.get("pixabay_key") or "").strip()}
     if auto_cluster:
