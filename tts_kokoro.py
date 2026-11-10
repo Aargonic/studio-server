@@ -16,8 +16,10 @@ import sys
 import json
 import hashlib
 import numpy as np
+import subprocess
 import soundfile as sf
-from kokoro import KPipeline
+
+import tts_chatterbox
 
 SAMPLE_RATE = 24000
 
@@ -54,6 +56,44 @@ def generate_narration(script_path: str, out_dir: str, voice: str = "af_heart",
     except (OSError, ValueError):
         cache = {}
 
+    def key_for(text):
+        k = f"{voice}|{lang_code}|{text}"
+        if tts_chatterbox.is_chatterbox(voice) and tts_chatterbox.sample_path(voice):
+            k += f"|{os.path.getmtime(tts_chatterbox.sample_path(voice))}"   # a new recording = a new voice
+        return hashlib.sha1(k.encode("utf-8")).hexdigest()[:16]
+
+    def save_cache():
+        with open(cache_path, "w", encoding="utf-8") as f:
+            json.dump(cache, f, indent=1)
+
+    if tts_chatterbox.is_chatterbox(voice):
+        # Chatterbox runs as its own program (own Python environment), voicing every
+        # scene that is new or changed in one go
+        if not tts_chatterbox.available():
+            raise RuntimeError("The Chatterbox voice isn't installed (the voice_env folder is missing). "
+                               "Pick one of the other voices.")
+        todo = []
+        for i, scene_text in enumerate(scenes):
+            path = os.path.join(out_dir, f"scene_{i:03d}.wav")
+            if not (cache.get(str(i)) == key_for(scene_text) and os.path.isfile(path)):
+                todo.append({"i": i, "text": scene_text, "out": path, "label": f"{i + 1}/{len(scenes)}"})
+        if todo:
+            for job in todo:                      # so a half-finished run is never mistaken for done
+                cache.pop(str(job["i"]), None)
+            save_cache()
+            jobs_path = os.path.join(out_dir, "chatterbox_jobs.json")
+            with open(jobs_path, "w", encoding="utf-8") as f:
+                json.dump({"voice": voice, "jobs": todo}, f)
+            env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1", TQDM_DISABLE="1")
+            done = subprocess.run([tts_chatterbox.ENV_PYTHON, os.path.abspath(tts_chatterbox.__file__),
+                                   jobs_path], env=env)
+            for job in todo:
+                if os.path.isfile(job["out"]):
+                    cache[str(job["i"])] = key_for(job["text"])
+            save_cache()
+            if done.returncode != 0:
+                raise RuntimeError("The Chatterbox voice stopped with an error (see the lines above).")
+
     scene_files = []
     scene_durations = []      # how long each scene's picture is on screen
     speech = []               # [start, end] of every scene's narration, in seconds
@@ -65,13 +105,14 @@ def generate_narration(script_path: str, out_dir: str, voice: str = "af_heart",
         if lead:
             full_audio_chunks.append(np.zeros(int(SAMPLE_RATE * lead), dtype=np.float32))
         scene_path = os.path.join(out_dir, f"scene_{i:03d}.wav")
-        key = hashlib.sha1(f"{voice}|{lang_code}|{scene_text}".encode("utf-8")).hexdigest()[:16]
+        key = key_for(scene_text)
         if cache.get(str(i)) == key and os.path.isfile(scene_path):
             print(f"[TTS] Scene {i + 1}/{len(scenes)}: already voiced, reusing it")
             scene_audio, _ = sf.read(scene_path, dtype="float32")
         else:
             print(f"[TTS] Scene {i + 1}/{len(scenes)}: {scene_text[:60]}...")
             if pipeline is None:
+                from kokoro import KPipeline
                 pipeline = KPipeline(lang_code=lang_code)
             chunks = []
             for _, _, audio in pipeline(scene_text, voice=voice):
@@ -82,8 +123,7 @@ def generate_narration(script_path: str, out_dir: str, voice: str = "af_heart",
             scene_audio = scene_audio.astype(np.float32)
             sf.write(scene_path, scene_audio, SAMPLE_RATE)
             cache[str(i)] = key
-            with open(cache_path, "w", encoding="utf-8") as f:
-                json.dump(cache, f, indent=1)
+            save_cache()
 
         scene_files.append(scene_path)
         spoken = len(scene_audio) / SAMPLE_RATE

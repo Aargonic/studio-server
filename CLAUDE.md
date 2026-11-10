@@ -22,6 +22,8 @@ made on a Slurm GPU cluster, everything else is finished on this PC.
 - `server_files\` — what runs ON the cluster: `studio_job.sbatch`, `run_server.sh`,
   `studio_server_run.py` (ComfyUI runner, skips finished scenes), `studio_quality.py` ("Best" mode:
   Qwen3.5 shot planner → Qwen-Image stills → Wan 2.2 I2V → SeedVR2 upscale → Stable Audio SFX).
+- `tts_chatterbox.py` — Chatterbox voice; runs under its own env `voice_env\` (gitignored, different torch),
+  started by `tts_kokoro.py` as a subprocess. Voice ids `chatterbox` / `chatterbox:<name>` (sample in `voices\`).
 - Local pipeline steps: `tts_kokoro.py`, `fetch_media.py`, `enhance.py`, `music.py`, `onscreen.py`,
   `looks.py`, `assemble_video.py`, `pipeline.py` (CLI), plus editors/thumbnail tools.
 - `projects\`, `saved\`, `music\`, `workspace\` are user data — don't delete or rewrite them.

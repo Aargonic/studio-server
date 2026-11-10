@@ -19,3 +19,7 @@ presets/user/
 __pycache__/
 *.pyc
 .venv/
+
+# Chatterbox voice: its own Python environment, and your own voice samples
+voice_env/
+voices/

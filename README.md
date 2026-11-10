@@ -118,6 +118,15 @@ notifications off, scans a new code, or forgets this PC. To rebuild the app
 after changing it: `cd phone_app`, then `gradlew.bat assembleDebug`, and copy
 `app\build\outputs\apk\debug\app-debug.apk` to `phone_app\StudioServer.apk`.
 
+**Chatterbox voice.** At the bottom of the **Voice** list is **Chatterbox**, a
+more natural, expressive narrator than the Kokoro voices. It is slower (roughly
+as long to make as the narration lasts, on this PC's graphics card) and uses
+the `voice_env` folder, so don't delete that folder. To narrate in a voice of
+your own, put a clean 10-20 second recording of it (`.wav` or `.mp3`, one
+person talking, no music) in the `voices` folder; it then shows in the list as
+**Chatterbox - <file name>**. Only use voices you have the right to use.
+Changing one scene's text only re-voices that scene.
+
 **How long Best takes.** Measured on bigbatch's RTX 3090 (November 2026), per
 5-second shot:
 
@@ -183,7 +192,8 @@ asked for.
 ## What's included
 
 1. **`tts_kokoro.py`** — splits your script into scenes (blank-line
-   separated) and voices each one with Kokoro TTS.
+   separated) and voices each one with Kokoro TTS (or Chatterbox, through
+   `tts_chatterbox.py`, which runs in its own Python environment `voice_env`).
 2. **`captions_whisper.py`** — *(only used with `--captions`; off by default)* transcribes the narration with word-level
    timestamps using faster-whisper, outputs an `.srt` and JSON.
 3. **`fetch_media.py`** — by default, AI-generates the visual for every
@@ -679,6 +689,7 @@ python filter_photos.py --list-filters
 Filters: `vintage`, `bw`, `cinematic`, `warm`, `cold`, `vibrant`, `moody`.
 
 ### Useful pipeline.py flags
+- `--voice chatterbox` — the Chatterbox voice (`chatterbox:<name>` copies `voices\<name>.wav`)
 - `--voice af_bella` / `am_adam` / `am_michael` — different Kokoro voices
 - Captions are **off by default** — no transcription runs and no text is
   burned into the video. Add `--captions` to turn them on for a run.

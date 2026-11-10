@@ -47,6 +47,7 @@ import thumbnail_tools as tt
 import comfy_launcher
 import phone
 import shot_edits
+import tts_chatterbox
 import onscreen
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -1101,7 +1102,9 @@ def run_video_save(job: Job, video_id: str, filename: str, fmt: str):
 def api_info(_body):
     return {
         "app": "studio-server",
-        "voices": [{"id": v, "label": f"{n} ({g})"} for v, n, g in VOICES],
+        "voices": [{"id": v, "label": f"{n} ({g})"} for v, n, g in VOICES]
+                  + [{"id": v, "label": label} for v, label in tts_chatterbox.list_voices()],
+        "voices_folder": tts_chatterbox.VOICES_DIR,
         "presets": looks.list_presets(),
         "preset_exts": list(looks.IMPORT_EXTS), "presets_folder": looks.USER_DIR,
         "image_in_exts": et.IMAGE_IN_EXTS,
@@ -1349,7 +1352,7 @@ def api_generate(body):
     if not os.path.isfile(os.path.join(project_dir, "script.txt")):
         raise UserError("That project's script is missing - import the script again.")
     voice = body.get("voice") or "af_heart"
-    if voice not in {v[0] for v in VOICES}:
+    if voice not in {v[0] for v in VOICES} | {v[0] for v in tts_chatterbox.list_voices()}:
         raise UserError("Unknown voice.")
     visuals = body.get("visuals", "ai")
     if visuals not in ("ai", "stock", "test", "server"):
