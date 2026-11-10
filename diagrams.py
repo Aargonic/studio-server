@@ -188,7 +188,8 @@ def _flow(spec, seconds):
 def _cycle(spec, seconds):
     labels = [_clean(x) for x in (spec.get("labels") or [])][:5] or ["Day", "Battery", "Night"]
     n = len(labels)
-    cx, cy, R, r = W // 2, 580 if spec.get("title") else 550, 330, 70
+    # With a title, the ring sits lower and smaller so the top step's label clears it
+    cx, cy, R, r = (W // 2, 610, 290, 66) if spec.get("title") else (W // 2, 550, 330, 70)
     angs = [-math.pi / 2 + 2 * math.pi * k / n for k in range(n)]
     pts = [(cx + R * math.cos(a), cy + R * math.sin(a)) for a in angs]
     colors = [_mix(GOLD, CYAN, k / max(1, n - 1)) for k in range(n)]
