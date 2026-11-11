@@ -8,16 +8,24 @@ anything, and it only answers links that carry the secret key below. Open the
 link once (Studio shows it as a QR code under the Phone pill) and add the page
 to your home screen; it then opens like an app.
 
-The key, port and on/off switch are kept in phone_settings.json. Making a new
+Away from home: with Tailscale installed and signed in on this PC, the "Reach from
+anywhere" switch asks Tailscale (its Funnel feature) to give this page one permanent
+https address that works on any network. The page stays view-only and still needs the key.
+
+The key, port and on/off switches are kept in phone_settings.json. Making a new
 key (the "New link" button) stops old links from working.
 """
 import io
 import os
+import re
 import json
 import hmac
+import time
+import shutil
 import socket
 import secrets
 import threading
+import subprocess
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -27,9 +35,12 @@ PAGE = os.path.join(ROOT, "web", "phone.html")
 ICON = os.path.join(ROOT, "web", "studio.ico")
 APK = os.path.join(ROOT, "phone_app", "StudioServer.apk")   # the Android app (built from phone_app\)
 COOKIE = "studio_phone"
-DEFAULTS = {"enabled": True, "port": 7881, "token": ""}
+DEFAULTS = {"enabled": True, "port": 7881, "token": "", "remote": False}
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 _state = {"server": None, "error": None, "status": None}
+_remote = {"info": {"state": "off", "url": None, "setup_url": None, "detail": ""}, "at": 0.0, "busy": False}
+_remote_lock = threading.Lock()
 _icons = {}
 
 
@@ -90,6 +101,121 @@ def addresses() -> list:
     return out
 
 
+# ------------------------------------------------- away from home (Tailscale) --
+
+def tailscale_exe():
+    for p in (shutil.which("tailscale"), r"C:\Program Files\Tailscale\tailscale.exe",
+              r"C:\Program Files (x86)\Tailscale\tailscale.exe"):
+        if p and os.path.isfile(p):
+            return p
+    return None
+
+
+def _ts(args: list, timeout: int = 12) -> tuple:
+    """Runs the tailscale program: (exit code or None if it didn't finish, what it printed)."""
+    try:
+        r = subprocess.run([tailscale_exe()] + args, capture_output=True, text=True, timeout=timeout,
+                           stdin=subprocess.DEVNULL, creationflags=NO_WINDOW, encoding="utf-8", errors="replace")
+        return r.returncode, (r.stdout or "") + (r.stderr or "")
+    except subprocess.TimeoutExpired as e:
+        out = b"".join(x if isinstance(x, bytes) else (x or "").encode() for x in (e.stdout, e.stderr) if x)
+        return None, out.decode("utf-8", "replace")
+    except (OSError, TypeError) as e:
+        return 1, str(e)
+
+
+def _funnel_serves(text: str, port: int) -> bool:
+    """True if `tailscale funnel status --json` shows this page's port open to the internet."""
+    try:
+        data = json.loads(text or "{}")
+    except ValueError:
+        return False
+    if not isinstance(data, dict) or not any((data.get("AllowFunnel") or {}).values()):
+        return False
+    return any(str(h.get("Proxy", "")).endswith(f":{port}")
+               for site in (data.get("Web") or {}).values() for h in (site.get("Handlers") or {}).values())
+
+
+def _remote_check(start: bool) -> dict:
+    """Where the away-from-home link stands; with start=True also switches Funnel on if it isn't."""
+    st = load_settings()
+    port = int(st["port"])
+    if not st.get("remote"):
+        return {"state": "off", "url": None, "setup_url": None, "detail": ""}
+    if not tailscale_exe():
+        return {"state": "missing", "url": None, "setup_url": "https://tailscale.com/download/windows",
+                "detail": "Tailscale isn't installed on this PC yet."}
+    code, out = _ts(["status", "--json"])
+    try:
+        info = json.loads(out)
+    except ValueError:
+        info = {}
+    name = str((info.get("Self") or {}).get("DNSName") or "").rstrip(".")
+    if info.get("BackendState") != "Running" or not name:
+        return {"state": "signed_out", "url": None, "setup_url": None,
+                "detail": "Tailscale is installed but not signed in. Click its icon by the clock and sign in."}
+    url = f"https://{name}"
+    code, out = _ts(["funnel", "status", "--json"])
+    if _funnel_serves(out, port):
+        return {"state": "on", "url": url, "setup_url": None, "detail": ""}
+    if not start:
+        return {"state": "starting", "url": None, "setup_url": None, "detail": "Switching it on..."}
+    code, out = _ts(["funnel", "--bg", str(port)], timeout=20)
+    m = re.search(r"https://login\.tailscale\.com/\S+", out)
+    if m:       # Tailscale wants Funnel (or https) allowed for this account first - a one-time click
+        return {"state": "setup", "url": None, "setup_url": m.group(0).rstrip(".,)"),
+                "detail": "One more step: Tailscale needs you to allow this once."}
+    c2, o2 = _ts(["funnel", "status", "--json"])
+    if _funnel_serves(o2, port):
+        return {"state": "on", "url": url, "setup_url": None, "detail": ""}
+    return {"state": "error", "url": None, "setup_url": None,
+            "detail": ("Tailscale couldn't open the link: " + " ".join(out.split())[:300]) if out.strip()
+            else "Tailscale didn't answer. Try the switch again."}
+
+
+def remote(refresh: bool = False) -> dict:
+    """The away-from-home link's state (looked up in the background, so this never waits)."""
+    def work():
+        try:
+            info = _remote_check(start=True)
+        except Exception as e:  # noqa: BLE001 - shown in the Phone pop-up
+            info = {"state": "error", "url": None, "setup_url": None, "detail": str(e)}
+        with _remote_lock:
+            _remote.update(info=info, at=time.time(), busy=False)
+
+    if not load_settings().get("remote"):
+        return {"state": "off", "url": None, "setup_url": None, "detail": ""}
+    with _remote_lock:
+        info, age, busy = _remote["info"], time.time() - _remote["at"], _remote["busy"]
+        stale = age > (60 if info["state"] == "on" else 8)
+        if (refresh or stale) and not busy:
+            _remote["busy"] = True
+            threading.Thread(target=work, daemon=True).start()
+        if info["state"] == "off":
+            return {"state": "starting", "url": None, "setup_url": None, "detail": "Switching it on..."}
+        return dict(info)
+
+
+def set_remote(on: bool):
+    save_settings(remote=bool(on))
+    with _remote_lock:
+        _remote.update(info={"state": "off", "url": None, "setup_url": None, "detail": ""}, at=0.0)
+    if on:
+        remote(refresh=True)
+    elif tailscale_exe():
+        threading.Thread(target=_ts, args=(["funnel", "--https=443", "off"],), daemon=True).start()
+
+
+def bases() -> list:
+    """Every address the phone app may try, without the key: home network first, then away from home."""
+    port = load_settings()["port"]
+    out = [f"http://{ip}:{port}" for _, ip in addresses()]
+    r = remote()
+    if r["url"]:
+        out.append(r["url"])
+    return out
+
+
 def links() -> dict:
     st = load_settings()
     port, key = st["port"], st["token"]
@@ -97,8 +223,11 @@ def links() -> dict:
     home = next((ip for k, ip in found if k == "home"), None)
     tail = next((ip for k, ip in found if k == "tailscale"), None)
     url = lambda ip: f"http://{ip}:{port}/?k={key}"  # noqa: E731
+    r = remote()
     return {"enabled": st["enabled"], "running": _state["server"] is not None, "error": _state["error"],
-            "port": port, "home": url(home) if home else None, "tailscale": url(tail) if tail else None}
+            "port": port, "home": url(home) if home else None, "tailscale": url(tail) if tail else None,
+            "remote_on": bool(st.get("remote")), "remote_state": r["state"], "remote_detail": r["detail"],
+            "remote_setup": r["setup_url"], "remote": f"{r['url']}/?k={key}" if r["url"] else None}
 
 
 def qr_svg(text: str) -> str:
@@ -193,6 +322,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/status":
                 data = _state["status"]() if _state["status"] else {}
                 data["apk"] = os.path.isfile(APK)
+                data["links"] = bases()      # the app remembers these and uses whichever one answers
                 return self._send(200, json.dumps(data).encode(), "application/json", extra)
             if path == "/app.apk" and os.path.isfile(APK):
                 with open(APK, "rb") as f:
@@ -219,6 +349,8 @@ def start(status_fn):
     _state.update(server=srv, error=None)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     print(f"Phone page on port {st['port']}")
+    if st.get("remote"):
+        remote(refresh=True)
 
 
 def stop():

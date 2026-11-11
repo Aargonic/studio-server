@@ -6,12 +6,12 @@ import android.app.job.JobService
 /** Runs about every 15 minutes: asks Studio how the videos are doing and notifies about changes. */
 class StatusJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
-        val link = Studio.link(this) ?: return false
+        Studio.link(this) ?: return false
         Thread {
             try {
-                Studio.check(this, Studio.fetch(link))
+                Studio.check(this, Studio.reach(this).second)
             } catch (_: Exception) {
-                // PC off, Studio closed or not on the same network: try again next time
+                // PC off, Studio closed or no address reachable from this network: try again next time
             }
             jobFinished(params, false)
         }.start()

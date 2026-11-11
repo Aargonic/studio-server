@@ -43,7 +43,7 @@ class MainActivity : Activity() {
         val tapped = tappedLink(intent)
         val link = Studio.link(this)
         if (tapped != null) connect(tapped)
-        else if (link == null) showSetup(null) else showStudio(link)
+        else if (link == null) showSetup(null) else open(true)
     }
 
     /** "Open in the Studio app" on the phone page arrives here while the app is already open. */
@@ -73,7 +73,27 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- page --
 
-    private fun showStudio(link: Studio.Link) {
+    /** Finds which of the PC's addresses works on the network the phone is on now, then shows the page. */
+    private fun open(mayRetry: Boolean) {
+        val saved = Studio.link(this) ?: return showSetup(null)
+        web = null
+        val box = column()
+        box.addView(title("Connecting…"))
+        box.addView(text("Looking for your PC"))
+        setContentView(scroll(box))
+        Thread {
+            val found = runCatching { Studio.reach(this) }.getOrNull()
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                if (found == null) showOffline(saved) else {
+                    Thread { runCatching { Studio.check(this, found.second) } }.start()
+                    showStudio(found.first, mayRetry)
+                }
+            }
+        }.start()
+    }
+
+    private fun showStudio(link: Studio.Link, mayRetry: Boolean = false) {
         val w = WebView(this)
         w.setBackgroundColor(SHELL)
         w.settings.javaScriptEnabled = true
@@ -92,7 +112,8 @@ class MainActivity : Activity() {
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) showOffline(link)
+                // e.g. the phone moved from Wi-Fi to mobile data: look for an address that works there
+                if (request.isForMainFrame) { if (mayRetry) open(false) else showOffline(link) }
             }
         }
         web = w
@@ -106,9 +127,10 @@ class MainActivity : Activity() {
         web = null
         val box = column()
         box.addView(title("Can't reach Studio"))
-        box.addView(text("Make sure Studio Server is open on your PC and this phone is on the same Wi-Fi " +
-                "(or Tailscale is on, if you use the away-from-home link)."))
-        box.addView(button("Try again", true) { showStudio(link) })
+        box.addView(text("Make sure Studio Server is open on your PC and this phone has internet. Away from home " +
+                "it only works if \"Reach from anywhere\" is switched on under the Phone pill in Studio, and the " +
+                "app has connected at least once since then."))
+        box.addView(button("Try again", true) { open(true) })
         box.addView(button("Scan a new QR code", false) { scan() })
         setContentView(scroll(box))
     }
@@ -146,7 +168,7 @@ class MainActivity : Activity() {
         box.addView(button("Scan the QR code here", true) { scan() })
         box.addView(text("Or paste the link shown under the code:"))
         val input = EditText(this).apply {
-            hint = "http://192.168.…:7881/?k=…"
+            hint = "http://192.168.…:7881/?k=…  or  https://…ts.net/?k=…"
             setHintTextColor(Color.parseColor("#6F6B9E"))
             setTextColor(Color.WHITE)
             inputType = InputType.TYPE_TEXT_VARIATION_URI
@@ -185,14 +207,17 @@ class MainActivity : Activity() {
             main.post {
                 if (error == null) {
                     Studio.saveLink(this, link)
-                    Thread { runCatching { Studio.check(this, Studio.fetch(link)) } }.start()
-                    showStudio(link)
+                    Thread {
+                        runCatching { val data = Studio.fetch(link); Studio.remember(this, link, data); Studio.check(this, data) }
+                    }.start()
+                    showStudio(link, true)
                 } else if (Studio.link(this) != null && Studio.link(this)?.base != link.base) {
                     // a tapped link that doesn't work must not lose the PC that does
                     showOffline(Studio.link(this)!!)
                 } else {
-                    showSetup("Couldn't reach Studio at ${link.base} ($error). Is Studio Server open, " +
-                            "and is this phone on the same Wi-Fi? If the code is old, make a new one with New link.")
+                    showSetup("Couldn't reach Studio at ${link.base} ($error). Is Studio Server open? A link that " +
+                            "starts with http://192… only works on the same Wi-Fi as the PC. If the code is old, " +
+                            "make a new one with New link.")
                 }
             }
         }.start()

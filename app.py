@@ -472,7 +472,7 @@ def phone_status() -> dict:
 
 def api_phone(_body=None):
     info = phone.links()
-    main_link = info["home"] or info["tailscale"]
+    main_link = info["remote"] or info["home"] or info["tailscale"]   # the anywhere link also works at home
     info["qr"] = phone.qr_svg(main_link) if main_link and info["running"] else ""
     info["qr_tailscale"] = phone.qr_svg(info["tailscale"]) if info["tailscale"] and info["running"] else ""
     return info
@@ -482,6 +482,8 @@ def api_phone_action(body):
     action = body.get("action")
     if action in ("on", "off"):
         phone.set_enabled(action == "on")
+    elif action in ("remote_on", "remote_off"):
+        phone.set_remote(action == "remote_on")
     elif action == "new_key":
         phone.new_key()
     else:

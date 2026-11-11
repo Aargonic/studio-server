@@ -70,7 +70,7 @@
           <button class="pill" id="phone-pill" type="button" aria-haspopup="dialog" aria-expanded="false" title="Check progress on your phone"><i class="dot" id="phone-dot"></i><span>Phone</span></button>
           <div class="comfy-pop" id="phone-pop" hidden role="dialog" aria-label="Phone">
             <div class="cp-head"><i class="dot" id="pp-dot"></i><strong>Check progress on your phone</strong></div>
-            <p class="cp-detail">Scan this with your phone's camera while it's on the same Wi-Fi as this PC. Then add the page to your home screen to open it like an app: on iPhone, Share → <b>Add to Home Screen</b>; on Android, ⋮ → <b>Add to Home screen</b>.</p>
+            <p class="cp-detail"><span id="pp-how">Scan this with your phone's camera while it's on the same Wi-Fi as this PC.</span> Then add the page to your home screen to open it like an app: on iPhone, Share → <b>Add to Home Screen</b>; on Android, ⋮ → <b>Add to Home screen</b>.</p>
             <div class="phone-qr" id="pp-qr"></div>
             <p class="cp-detail phone-link" id="pp-link"></p>
             <div id="pp-ts" hidden>
@@ -82,6 +82,8 @@
             <p class="cp-detail">It only shows progress: nothing can be started or cancelled from the phone. The page works while Studio Server is open.</p>
             <pre class="cp-error" id="pp-error" hidden></pre>
             <label class="toggle"><span class="tl">Phone page on<small>Off: phones can't connect at all.</small></span><input type="checkbox" id="pp-on"><span class="sw"></span></label>
+            <label class="toggle"><span class="tl">Reach from anywhere<small>Mobile data or any Wi-Fi, through Tailscale on this PC. Still view-only and needs your secret link.</small></span><input type="checkbox" id="pp-remote"><span class="sw"></span></label>
+            <p class="cp-detail" id="pp-remote-info" hidden></p>
             <div class="btn-row" style="margin-top:8px">
               <button class="btn ghost" id="pp-new" type="button">New link</button>
             </div>

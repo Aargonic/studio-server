@@ -9,9 +9,12 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 
 /** The saved link to Studio on the PC, the status check and the notifications. */
 object Studio {
@@ -39,7 +42,44 @@ object Studio {
     fun link(ctx: Context): Link? = parse(prefs(ctx).getString("link", null))
 
     fun saveLink(ctx: Context, link: Link?) {
-        prefs(ctx).edit().putString("link", link?.page).remove("seen").apply()
+        prefs(ctx).edit().putString("link", link?.page).remove("seen").remove("bases").apply()
+    }
+
+    /** Every address of the PC this app has been told about (home Wi-Fi, away from home). */
+    fun bases(ctx: Context): List<String> {
+        val arr = runCatching { JSONArray(prefs(ctx).getString("bases", "[]")) }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).map { arr.optString(it) }.filter { it.startsWith("http") }
+    }
+
+    /** Keeps the address that just answered, and the list of addresses Studio says it has. */
+    fun remember(ctx: Context, link: Link, data: JSONObject) {
+        val told = data.optJSONArray("links")
+        val list = if (told != null && told.length() > 0)
+            (0 until told.length()).map { told.optString(it) }.filter { it.startsWith("http") }
+        else bases(ctx)
+        val all = (listOf(link.base) + list).distinct()
+        prefs(ctx).edit().putString("link", link.page).putString("bases", JSONArray(all).toString()).apply()
+    }
+
+    /**
+     * Finds an address that answers right now: asks all of them at once and takes the first
+     * (home Wi-Fi wins at home because it is quicker). Background thread only; throws if none answers.
+     */
+    fun reach(ctx: Context): Pair<Link, JSONObject> {
+        val cur = link(ctx) ?: throw IllegalStateException("Not connected to a PC yet")
+        val all = (listOf(cur.base) + bases(ctx)).distinct()
+        val pool = Executors.newFixedThreadPool(all.size)
+        try {
+            val found = pool.invokeAny(all.map { base ->
+                Callable { val l = Link(base, cur.key); l to fetch(l) }
+            })
+            remember(ctx, found.first, found.second)
+            return found
+        } catch (e: java.util.concurrent.ExecutionException) {
+            throw (e.cause as? Exception) ?: e
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     fun notifyOn(ctx: Context) = prefs(ctx).getBoolean("notify", true)

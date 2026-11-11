@@ -13,6 +13,8 @@ made on a Slurm GPU cluster, everything else is finished on this PC.
   downloads results and finishes videos locally one at a time. Survives Studio restarts.
 - `phone.py` + `web\phone.html` — view-only phone progress page on port 7881 (all interfaces), secret key in
   `phone_settings.json` (gitignored); data from `app.phone_status()`. Must stay read-only: GET only.
+  "Reach from anywhere" = `tailscale funnel --bg 7881` (Tailscale on the PC only, `phone.remote()`); `/api/status`
+  lists every address in `links` and the app (`Studio.reach`) uses whichever answers.
 - `shot_edits.py` — shot editor: edits in `server\plan_edits.json`, sent to the cluster as `plan_overrides`;
   shot kinds ai / diagram / stock / own (`pc_shots.py` makes the non-AI ones after narration).
 - `phone_app\` — Android app (Kotlin, no AndroidX UI; WebView of the phone page + JobScheduler notifications,

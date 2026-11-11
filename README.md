@@ -103,9 +103,17 @@ it like an app: on iPhone, Share → **Add to Home Screen**; on Android, ⋮ →
 cancelled from it, and it only opens with the secret link in the QR code.
 **New link** makes a fresh code and stops old links working. It works while
 Studio Server is open. The first time, Windows may ask whether Python may use
-the network: allow it on **Private networks**. To check from outside your
-home too, install Tailscale (free) on the PC and the phone; Studio then shows
-a second QR code for that. Times in the cluster log are UTC.
+the network: allow it on **Private networks**. Times in the cluster log are UTC.
+
+**Away from home (mobile data, other Wi-Fi).** Install Tailscale (free,
+tailscale.com/download) on this PC only and sign in. Then under the **Phone**
+pill switch on **Reach from anywhere**. The first time, Studio shows a link to
+Tailscale's page where you allow it once ("Funnel"). After that the QR code
+becomes one permanent `https://…ts.net` link that works on any network, at
+home or away; scan it once. Nothing has to be installed on the phone. The page
+is then reachable from the internet, but it is still view-only and only opens
+with your secret link, so don't share the code; **New link** cancels it.
+Switching **Reach from anywhere** off closes it again.
 
 **Android app.** On an Android phone, open the phone page and tap **Get the
 Android app**. Open the downloaded `StudioServer.apk` and allow installing
@@ -114,8 +122,10 @@ browser and tap **Open in the Studio app**: the app opens already connected to
 this PC, with nothing to scan or paste. (You can also open **Studio** and scan
 the code under the Phone pill, or paste the link.) The app shows the same page and
 sends a notification when a video is ready, fails, or starts on the GPU. It
-checks about every 15 minutes, and only while the phone can reach this PC (same
-Wi-Fi, or Tailscale). **App settings** at the bottom of the page turns
+checks about every 15 minutes, and only while the phone can reach this PC. The
+app remembers all of this PC's addresses and uses whichever answers, so it
+moves between home Wi-Fi and mobile data by itself once **Reach from
+anywhere** is on (open the app once at home after switching that on). **App settings** at the bottom of the page turns
 notifications off, scans a new code, or forgets this PC. To rebuild the app
 after changing it: `cd phone_app`, then `gradlew.bat assembleDebug`, and copy
 `app\build\outputs\apk\debug\app-debug.apk` to `phone_app\StudioServer.apk`.

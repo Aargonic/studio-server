@@ -396,7 +396,25 @@ async function refreshPhone() {
   $("#phone-dot").className = `dot ${on ? "on" : ""}`;
   $("#pp-dot").className = `dot ${on ? "on" : p.enabled ? "off" : ""}`;
   $("#pp-on").checked = p.enabled;
-  const link = p.home || p.tailscale;
+  const link = p.remote || p.home || p.tailscale;
+  $("#pp-how").textContent = p.remote
+    ? "Scan this with your phone's camera. This link works on any network, at home or away."
+    : "Scan this with your phone's camera while it's on the same Wi-Fi as this PC.";
+  $("#pp-remote").checked = p.remote_on;
+  const ri = $("#pp-remote-info");
+  const msg = { on: "On: the code above now works from anywhere. Scan it once; the app keeps working when you leave home.",
+    starting: "Switching it on...", missing: "Tailscale isn't installed on this PC yet. Install it, sign in, then come back here.",
+    signed_out: p.remote_detail, setup: p.remote_detail, error: p.remote_detail }[p.remote_state] || "";
+  ri.hidden = !p.remote_on || !msg;
+  ri.textContent = msg;
+  if (p.remote_on && p.remote_setup) {
+    const a = document.createElement("a");
+    a.href = p.remote_setup; a.target = "_blank"; a.rel = "noopener";
+    a.textContent = p.remote_state === "missing" ? " Get Tailscale" : " Open Tailscale's page to allow it";
+    ri.append(a);
+  }
+  clearTimeout(refreshPhone.timer);
+  if (p.remote_on && p.remote_state !== "on" && !$("#phone-pop").hidden) refreshPhone.timer = setTimeout(refreshPhone, 3000);
   $("#pp-qr").innerHTML = on ? p.qr : "";
   $("#pp-qr").hidden = !on || !p.qr;
   $("#pp-link").textContent = !p.enabled ? "The phone page is switched off."
@@ -421,6 +439,8 @@ function initPhonePop() {
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !pop.hidden) toggle(false); });
   $("#pp-on").addEventListener("change", (e) =>
     api("/api/phone", { action: e.target.checked ? "on" : "off" }).then(refreshPhone).catch((err) => toast(err.message, "error")));
+  $("#pp-remote").addEventListener("change", (e) =>
+    api("/api/phone", { action: e.target.checked ? "remote_on" : "remote_off" }).then(refreshPhone).catch((err) => toast(err.message, "error")));
   $("#pp-new").addEventListener("click", async () => {
     try { await api("/api/phone", { action: "new_key" }); toast("New phone link made. Scan the new code.", "ok", 5000); }
     catch (err) { toast(err.message, "error"); }
