@@ -419,7 +419,8 @@ async function refreshPhone() {
   $("#pp-qr").hidden = !on || !p.qr;
   $("#pp-link").textContent = !p.enabled ? "The phone page is switched off."
     : !on ? "" : link || "This PC isn't on a network, so a phone can't reach it.";
-  $("#pp-ts").hidden = !on || !p.tailscale || !p.home;
+  // The second code only works with Tailscale on the phone too, so it is hidden once "Reach from anywhere" is on
+  $("#pp-ts").hidden = !on || !p.tailscale || !p.home || p.remote_on;
   $("#pp-qr-ts").innerHTML = p.qr_tailscale || "";
   $("#pp-link-ts").textContent = p.tailscale || "";
   $("#pp-error").hidden = !p.error || !p.enabled;
