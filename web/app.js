@@ -417,6 +417,10 @@ async function refreshPhone() {
   if (p.remote_on && p.remote_state !== "on" && !$("#phone-pop").hidden) refreshPhone.timer = setTimeout(refreshPhone, 3000);
   $("#pp-qr").innerHTML = on ? p.qr : "";
   $("#pp-qr").hidden = !on || !p.qr;
+  for (const svg of document.querySelectorAll(".phone-qr svg")) {   // a long link makes a bigger code: scale it, never crop it
+    const w = parseFloat(svg.getAttribute("width")), h = parseFloat(svg.getAttribute("height"));
+    if (!svg.getAttribute("viewBox") && w && h) svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  }
   $("#pp-link").textContent = !p.enabled ? "The phone page is switched off."
     : !on ? "" : link || "This PC isn't on a network, so a phone can't reach it.";
   // The second code only works with Tailscale on the phone too, so it is hidden once "Reach from anywhere" is on

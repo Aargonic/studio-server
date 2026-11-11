@@ -237,7 +237,7 @@ def qr_svg(text: str) -> str:
         return ""
     buf = io.BytesIO()
     segno.make(text, error="m").save(buf, kind="svg", scale=6, border=2, dark="#221e41", light="#ffffff",
-                                     xmldecl=False, svgns=True)
+                                     xmldecl=False, svgns=True, omitsize=True)   # viewBox: scales to its box
     return buf.getvalue().decode("utf-8")
 
 
