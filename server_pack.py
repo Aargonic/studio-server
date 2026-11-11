@@ -280,7 +280,7 @@ def make_quality_pack(project_dir: str, style: str, upscale: str = "best", smoot
     if sfx:
         models += [q.M["sfx_ckpt"], q.M["sfx_clip"]]
     if speaking:
-        models += [q.M["s2v_unet"], q.M["s2v_audio"], q.M["s2v_lora"]]
+        models += [q.M["s2v_unet"], q.M["s2v_audio"]]
         if not portrait:
             models += [q.M["img_lora"]] if speed == "fast" else []
     with zipfile.ZipFile(zpath + ".part", "w", zipfile.ZIP_DEFLATED) as z:

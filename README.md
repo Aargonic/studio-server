@@ -128,8 +128,9 @@ use that person; only use pictures of people who agreed to it. To have the
 presenter speak any other scene, open **Edit shots** on the finished video,
 pick a shot in that scene and choose **Presenter**: the presenter takes the
 whole scene. Studio voices those scenes before sending the job, the cluster
-makes the talking clip (Wan 2.2 S2V, about 4 minutes of GPU time per 5 seconds
-of narration, then upscaling), and the PC plays it at its true speed so the
+makes the talking clip (Wan 2.2 S2V at its careful setting, because the quick one makes the lips
+vague: about 20 minutes of GPU time per 5 seconds of narration at **Full**
+speed, about 10 at **Faster**, then upscaling), and the PC plays it at its true speed so the
 lips stay in time. If you change that scene's words or the voice afterwards,
 the presenter has to be made again (**Edit shots** → **Re-roll**). Scenes
 longer than about a minute hold the last frame for the rest.

@@ -47,9 +47,10 @@ M = {   # model files (all fetched by download_models.sh)
     "sfx_clip": "t5gemma_b_b_ul2.safetensors",
     "s2v_unet": "wan2.2_s2v_14B_fp8_scaled.safetensors",          # presenter: lip-synced talking head
     "s2v_audio": "wav2vec2_large_english_fp16.safetensors",
-    "s2v_lora": "wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors",
 }
 S2V_W, S2V_H, S2V_CHUNK = 832, 480, 77      # the presenter is made in pieces of 77 frames (4.8 s)
+S2V_STEPS = {False: (20, 6.0), True: (10, 4.0)}   # (steps, cfg) at Full / Faster speed. No 4-step speed-up
+                                            # LoRA here: it was tested and makes the lips vague.
 S2V_MAX_CHUNKS = 14                         # about 67 s; longer scenes hold the last frame
 PRESENTER_LOOK = ("Photorealistic medium shot of a friendly female science presenter in her mid thirties, dark "
                   "shoulder-length hair, navy blazer over a white top, standing in a modern TV studio with soft warm "
@@ -245,17 +246,16 @@ def i2v_graph(image_name: str, prompt: str, seed: int, fast: bool, prefix: str, 
     return g
 
 
-def s2v_graph(image_name: str, audio_name: str, prompt: str, seed: int, chunks: int, prefix: str) -> dict:
-    """Wan 2.2 S2V: the picture of a person speaks the audio (lip-synced), 4-step, `chunks` x 77 frames.
+def s2v_graph(image_name: str, audio_name: str, prompt: str, seed: int, chunks: int, prefix: str,
+              fast: bool = False) -> dict:
+    """Wan 2.2 S2V: the picture of a person speaks the audio (lip-synced), `chunks` x 77 frames.
     Same wiring as ComfyUI's video_wan2_2_14B_s2v template, with as many extend pieces as needed."""
     g = {
         "37": {"class_type": "UNETLoader", "inputs": {"unet_name": M["s2v_unet"], "weight_dtype": "default"}},
         "38": {"class_type": "CLIPLoader", "inputs": {"clip_name": M["wan_clip"], "type": "wan", "device": "default"}},
         "39": {"class_type": "VAELoader", "inputs": {"vae_name": M["wan_vae"]}},
         "57": {"class_type": "AudioEncoderLoader", "inputs": {"audio_encoder_name": M["s2v_audio"]}},
-        "107": {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": M["s2v_lora"], "strength_model": 1,
-                                                                "model": ["37", 0]}},
-        "54": {"class_type": "ModelSamplingSD3", "inputs": {"shift": 8, "model": ["107", 0]}},
+        "54": {"class_type": "ModelSamplingSD3", "inputs": {"shift": 8, "model": ["37", 0]}},
         "52": {"class_type": "LoadImage", "inputs": {"image": image_name}},
         "58": {"class_type": "LoadAudio", "inputs": {"audio": audio_name}},
         "56": {"class_type": "AudioEncoderEncode", "inputs": {"audio_encoder": ["57", 0], "audio": ["58", 0]}},
@@ -266,9 +266,11 @@ def s2v_graph(image_name: str, audio_name: str, prompt: str, seed: int, chunks: 
             "negative": ["7", 0], "vae": ["39", 0], "audio_encoder_output": ["56", 0], "ref_image": ["52", 0]}},
     }
 
+    steps, cfg = S2V_STEPS[bool(fast)]
+
     def sampler(src, k):
         return {"class_type": "KSampler", "inputs": {
-            "seed": (seed + k) % (2 ** 48), "steps": 4, "cfg": 1.0, "sampler_name": "uni_pc", "scheduler": "simple",
+            "seed": (seed + k) % (2 ** 48), "steps": steps, "cfg": cfg, "sampler_name": "uni_pc", "scheduler": "simple",
             "denoise": 1, "model": ["54", 0], "positive": [src, 0], "negative": [src, 1], "latent_image": [src, 2]}}
 
     g["3"] = sampler("93", 0)
@@ -618,7 +620,8 @@ def run(server, settings, results, timeout, log) -> int:
                     continue
                 secs = _wav_seconds(audio)
                 chunks = max(1, min(S2V_MAX_CHUNKS, -(-int(secs * VID_FPS + 1) // S2V_CHUNK)))
-                hv = _h(hs, _file_hash(audio), "s2v", M["s2v_unet"], S2V_W, S2V_H, chunks, int(shot.get("take") or 0))
+                hv = _h(hs, _file_hash(audio), "s2v", M["s2v_unet"], S2V_W, S2V_H, chunks, S2V_STEPS[bool(fast)],
+                        int(shot.get("take") or 0))
                 path = find(os.path.join(results, "raw"), stem, R.VIDEO_EXTS)
                 if not fresh(f"raw/{stem}", hv, path):
                     doing(f"presenter speaking scene {i + 1} ({secs:.0f} s of narration, {chunks} piece(s))")
@@ -627,7 +630,8 @@ def run(server, settings, results, timeout, log) -> int:
                     try:
                         out, err = R.run_prompt(server, s2v_graph(R.upload(server, still), R.upload(server, audio),
                                                                   PRESENTER_MOTION, _seed("s2v", hv), chunks,
-                                                                  f"studio_q/{stem}"), timeout)
+                                                                  f"studio_q/{stem}", fast),
+                                                max(timeout, chunks * 45 * 60))   # long scenes take hours
                         if out:
                             path = R.fetch_output(server, out, os.path.join(results, "raw", stem), R.VIDEO_EXTS)
                     except Exception as e:  # noqa: BLE001
