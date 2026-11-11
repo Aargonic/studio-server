@@ -470,8 +470,37 @@ def phone_status() -> dict:
     return {"time": time.time(), "connected": cluster.state()["connected"], "queue": queue, "jobs": local}
 
 
+# Opening Studio when Windows starts: a normal shortcut in your Startup folder (same as the desktop one)
+STARTUP_LINK = os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs",
+                            "Startup", "Studio Server.lnk")
+
+
+def startup_enabled() -> bool:
+    return os.path.isfile(STARTUP_LINK)
+
+
+def set_startup(on: bool):
+    if not on:
+        if os.path.isfile(STARTUP_LINK):
+            os.remove(STARTUP_LINK)
+        return
+    pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    if not os.path.isfile(pythonw):
+        pythonw = sys.executable
+    env = dict(os.environ, ST_LINK=STARTUP_LINK, ST_EXE=pythonw, ST_DIR=ROOT,
+               ST_ARGS=f'"{os.path.join(ROOT, "studio_app.py")}"', ST_ICON=os.path.join(ROOT, "web", "studio.ico") + ",0")
+    script = ("$l=(New-Object -ComObject WScript.Shell).CreateShortcut($env:ST_LINK);"
+              "$l.TargetPath=$env:ST_EXE;$l.Arguments=$env:ST_ARGS;$l.WorkingDirectory=$env:ST_DIR;"
+              "$l.IconLocation=$env:ST_ICON;$l.Description='Studio Server (opens when Windows starts)';$l.Save()")
+    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], env=env,
+                       capture_output=True, text=True, timeout=60, creationflags=et.NO_WINDOW)
+    if not os.path.isfile(STARTUP_LINK):
+        raise UserError("Windows wouldn't add Studio to your Startup folder. " + (r.stderr or "").strip()[:200])
+
+
 def api_phone(_body=None):
     info = phone.links()
+    info["startup"] = startup_enabled()
     main_link = info["remote"] or info["home"] or info["tailscale"]   # the anywhere link also works at home
     info["qr"] = phone.qr_svg(main_link) if main_link and info["running"] else ""
     info["qr_tailscale"] = phone.qr_svg(info["tailscale"]) if info["tailscale"] and info["running"] else ""
@@ -482,6 +511,8 @@ def api_phone_action(body):
     action = body.get("action")
     if action in ("on", "off"):
         phone.set_enabled(action == "on")
+    elif action in ("startup_on", "startup_off"):
+        set_startup(action == "startup_on")
     elif action in ("remote_on", "remote_off"):
         phone.set_remote(action == "remote_on")
     elif action == "new_key":

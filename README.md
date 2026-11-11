@@ -115,6 +115,15 @@ is then reachable from the internet, but it is still view-only and only opens
 with your secret link, so don't share the code; **New link** cancels it.
 Switching **Reach from anywhere** off closes it again.
 
+**Open Studio when Windows starts** (also under the **Phone** pill) puts a
+Studio Server shortcut in your Windows Startup folder, so Studio comes back by
+itself after the PC restarts, for example after a Windows update. It opens
+once you are signed in to Windows. Switch it off to remove the shortcut.
+
+When Studio starts ComfyUI on this PC it tells it not to open its own page in
+your browser. Starting ComfyUI yourself with its `run_nvidia_gpu.bat` still
+opens the browser as before.
+
 **Android app.** On an Android phone, open the phone page and tap **Get the
 Android app**. Open the downloaded `StudioServer.apk` and allow installing
 from your browser when Android asks. Then go back to the phone page in your

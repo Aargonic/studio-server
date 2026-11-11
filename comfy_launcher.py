@@ -107,14 +107,30 @@ def is_online(url: str) -> bool:
         return False
 
 
-def _command(folder: str) -> list:
+NO_BROWSER = "--disable-auto-launch"     # ComfyUI's own page must not pop up in the browser: Studio drives it
+
+
+def _bat_line(bat: str) -> str:
+    """The line of run_nvidia_gpu.bat that starts ComfyUI (so any options you added to it still apply)."""
+    try:
+        with open(bat, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if "main.py" in line and not line.lower().startswith(("rem ", "::", "echo ")):
+                    return line
+    except OSError:
+        pass
+    return ""
+
+
+def _command(folder: str):
     bat = os.path.join(folder, "run_nvidia_gpu.bat")
-    if os.name == "nt" and os.path.isfile(bat):
-        # Your own .bat, so any options you added to it still apply. Its
-        # final "pause" ends straight away because there's no keyboard input.
-        return ["cmd.exe", "/c", bat]
+    line = _bat_line(bat) if os.name == "nt" else ""
+    if line:
+        # Run the .bat's own start line, with "don't open the browser" added (a string: cmd reads it as typed)
+        return "cmd.exe /c " + line + ("" if NO_BROWSER in line else " " + NO_BROWSER)
     py = os.path.join(folder, "python_embeded", "python.exe")
-    return [py, "-s", os.path.join("ComfyUI", "main.py"), "--windows-standalone-build"]
+    return [py, "-s", os.path.join("ComfyUI", "main.py"), "--windows-standalone-build", NO_BROWSER]
 
 
 def status(url: str) -> dict:

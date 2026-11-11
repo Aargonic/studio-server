@@ -401,6 +401,7 @@ async function refreshPhone() {
     ? "Scan this with your phone's camera. This link works on any network, at home or away."
     : "Scan this with your phone's camera while it's on the same Wi-Fi as this PC.";
   $("#pp-remote").checked = p.remote_on;
+  $("#pp-startup").checked = !!p.startup;
   const ri = $("#pp-remote-info");
   const msg = { on: "On: the code above now works from anywhere. Scan it once; the app keeps working when you leave home.",
     starting: "Switching it on...", missing: "Tailscale isn't installed on this PC yet. Install it, sign in, then come back here.",
@@ -444,6 +445,9 @@ function initPhonePop() {
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !pop.hidden) toggle(false); });
   $("#pp-on").addEventListener("change", (e) =>
     api("/api/phone", { action: e.target.checked ? "on" : "off" }).then(refreshPhone).catch((err) => toast(err.message, "error")));
+  $("#pp-startup").addEventListener("change", (e) =>
+    api("/api/phone", { action: e.target.checked ? "startup_on" : "startup_off" }).then(refreshPhone)
+      .catch((err) => { toast(err.message, "error"); refreshPhone(); }));
   $("#pp-remote").addEventListener("change", (e) =>
     api("/api/phone", { action: e.target.checked ? "remote_on" : "remote_off" }).then(refreshPhone).catch((err) => toast(err.message, "error")));
   $("#pp-new").addEventListener("click", async () => {
