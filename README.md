@@ -67,14 +67,16 @@ the video is waiting for you.
 
 **Takes per shot** (Best quality, in the Cluster box: 1, 2 or 3). With 2 or 3,
 every AI shot is animated that many times from the same picture. The planner
-model then looks at four frames of each take, marks it for the usual AI faults
-(warped faces and hands, melting or merging objects, a scene that falls
-apart), and only the best take is upscaled and used. The log shows the marks
+model then compares the takes two at a time, four frames of each side by side,
+looking for the usual AI faults (warped faces and hands, melting or merging
+objects, a scene that falls apart). Each pair is asked twice with the order
+swapped, and a later take only replaces an earlier one if the model prefers it
+both times. Only the kept take is upscaled and used; the log says which
 ("kept take 2 of 3"). Animating takes 2 or 3 times as long, so pair it with
 more GPUs: the takes are made side by side. Presenter shots, diagrams and
 stock footage are made once. The checker is a small AI model looking at a few
-frames: it catches obvious faults, not every subtle one. If it can't judge a
-shot, take 1 is used. Take 1 is the same clip a one-take video gets, so
+frames: it catches obvious faults, not every subtle one. If it sees no clear
+difference, or can't judge, take 1 is used. Take 1 is the same clip a one-take video gets, so
 turning takes on for a video you already made only adds the extra takes.
 
 **Cluster queue.** Each go adds the video to the **Cluster queue** panel on the

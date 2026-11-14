@@ -12,7 +12,7 @@ loaded once, not once per scene):
   3. Motion   Wan 2.2 image-to-video 14B animates each still (5 s, 720p,
               full 20 steps - or 4 steps with the Lightning LoRAs if "faster").
               With "takes" 2 or 3 every shot is animated that many times and
-              Qwen3.5 looks at frames of each take and keeps the best one.
+              Qwen3.5 compares frames of the takes and keeps the best one.
   4. Enhance  SeedVR2 7B restores each clip at 1080p (or 4K), FILM makes it
               48 fps (1080p only - at 4K the PC smooths it).
   5. Sound    Stable Audio 3 makes an ambience/effects bed for each scene.
@@ -303,43 +303,52 @@ def s2v_graph(image_name: str, audio_name: str, prompt: str, seed: int, chunks: 
     return g
 
 
-JUDGE_VERSION = "judge-v1"
+JUDGE_VERSION = "judge-v2"
 JUDGE_FRAMES = (6, 28, 52, 76)          # of a clip's 81 frames
-JUDGE_SYSTEM = """You are a strict quality checker for AI-generated video clips. You get 4 frames of ONE short clip,
-in time order, and what the clip should show. Look closely for the typical faults of AI video:
-- faces: melted, smeared or changing faces, wrong eyes or teeth
-- bodies: wrong number of fingers, fused or extra limbs, impossible poses
-- objects: things that bend, melt, merge into each other or change shape between the frames; garbled lettering
-- stability: the scene or main subject changing identity, flicker, heavy blur or smearing, a picture that falls apart
-- match: does it show what it should
-Give each a mark from 0 (ruined) to 10 (no fault visible). If there are no people, give faces and bodies 10.
-Be critical: most clips have some fault. Return ONLY JSON, no other text:
-{"faces": 0, "bodies": 0, "objects": 0, "stability": 0, "match": 0, "problems": "a few words"}"""
-JUDGE_KEYS = ("faces", "bodies", "objects", "stability", "match")
+# Marking each take on its own was tried first: the model gave nearly every clip full marks. Asked to
+# compare two takes it has to choose, and each pair is asked twice with the order swapped, so a take only
+# wins when the model prefers it both ways round (otherwise the earlier take stays).
+JUDGE_SYSTEM = """You are a strict quality checker for AI-generated video. You get 8 frames: frames 1-4 are from
+clip A and frames 5-8 are from clip B, each in time order. Both clips were animated from the same starting
+picture, so they look alike; your job is to find which one came out better. Compare them for the typical
+faults of AI video:
+- faces that melt, smear or change; wrong eyes or teeth
+- hands and bodies: wrong number of fingers, fused or extra limbs
+- objects that bend, melt, merge into each other, appear, vanish or change shape between frames
+- the scene or subject losing its identity; smearing, heavy blur, flicker, a picture that falls apart
+- motion that is frozen (all four frames the same) or wild
+Prefer the clip that stays solid and detailed while clearly moving. Answer "same" only if you truly cannot
+see a difference. Return ONLY JSON, no other text:
+{"a_faults": "a few words", "b_faults": "a few words", "better": "A" or "B" or "same"}"""
 
 
-def judge_graph(video_name: str, wanted: str, seed: int) -> dict:
-    """The planner model (it can see) marks one take from 4 of its frames."""
+def judge_graph(video_a: str, video_b: str, wanted: str, seed: int) -> dict:
+    """The planner model (it can see) compares two takes from 4 frames of each."""
     g = {
-        "1": {"class_type": "LoadVideo", "inputs": {"file": video_name}},
+        "1": {"class_type": "LoadVideo", "inputs": {"file": video_a}},
         "2": {"class_type": "GetVideoComponents", "inputs": {"video": ["1", 0]}},
+        "3": {"class_type": "LoadVideo", "inputs": {"file": video_b}},
+        "4": {"class_type": "GetVideoComponents", "inputs": {"video": ["3", 0]}},
         "20": {"class_type": "CLIPLoader", "inputs": {"clip_name": M["llm"], "type": "stable_diffusion",
                                                       "device": "default"}},
         "21": {"class_type": "PrimitiveStringMultiline", "inputs": {"value": JUDGE_SYSTEM}},
     }
     frames = None
-    for n, k in enumerate(JUDGE_FRAMES):
-        g[f"f{n}"] = {"class_type": "ImageFromBatch", "inputs": {"image": ["2", 0], "batch_index": k, "length": 1}}
-        if frames is None:
-            frames = [f"f{n}", 0]
-        else:
-            g[f"b{n}"] = {"class_type": "ImageBatch", "inputs": {"image1": frames, "image2": [f"f{n}", 0]}}
-            frames = [f"b{n}", 0]
+    for src in ("2", "4"):
+        for k in JUDGE_FRAMES:
+            n = f"f{src}_{k}"
+            g[n] = {"class_type": "ImageFromBatch", "inputs": {"image": [src, 0], "batch_index": k, "length": 1}}
+            if frames is None:
+                frames = [n, 0]
+            else:
+                g["b" + n] = {"class_type": "ImageBatch", "inputs": {"image1": frames, "image2": [n, 0]}}
+                frames = ["b" + n, 0]
     g["10"] = {"class_type": "ImageScale", "inputs": {"image": frames, "upscale_method": "area", "width": 768,
                                                       "height": 432, "crop": "disabled"}}
     g["22"] = {"class_type": "TextGenerate",
                "inputs": {"clip": ["20", 0], "image": ["10", 0], "max_length": 200,
-                          "prompt": f"The clip should show: {str(wanted).strip()[:300]}\nMark this clip.",
+                          "prompt": f"Both clips should show: {str(wanted).strip()[:300]}\n"
+                                    f"Which clip is better, A (frames 1-4) or B (frames 5-8)?",
                           "sampling_mode": "on", "sampling_mode.temperature": 0.2,
                           "sampling_mode.top_k": 40, "sampling_mode.top_p": 0.9,
                           "sampling_mode.min_p": 0.05, "sampling_mode.repetition_penalty": 1.0,
@@ -349,20 +358,15 @@ def judge_graph(video_name: str, wanted: str, seed: int) -> dict:
     return g
 
 
-def _judge_marks(data) -> dict | None:
-    """The judge's answer as {"faces": 8, ..., "total": 41, "problems": "..."}; None if it isn't usable."""
+def _judge_answer(data) -> dict | None:
+    """The judge's answer as {"better": "A" | "B" | "same", "a": faults, "b": faults}; None if unusable."""
     if not isinstance(data, dict):
         return None
-    out = {}
-    for k in JUDGE_KEYS:
-        try:
-            out[k] = max(0.0, min(10.0, float(data.get(k))))
-        except (TypeError, ValueError):
-            return None
-    # A fault that ruins a clip (a melted face) matters more than small ones everywhere: the worst mark counts double
-    out["total"] = round(sum(out[k] for k in JUDGE_KEYS) + min(out[k] for k in JUDGE_KEYS), 1)
-    out["problems"] = str(data.get("problems") or "")[:120]
-    return out
+    better = str(data.get("better") or "").strip().upper()[:4]
+    better = "A" if better == "A" else "B" if better == "B" else "same" if better.startswith("SAME") else None
+    if not better:
+        return None
+    return {"better": better, "a": str(data.get("a_faults") or "")[:100], "b": str(data.get("b_faults") or "")[:100]}
 
 
 def _file_hash(path: str) -> str:
@@ -955,7 +959,7 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
                     cands[stem] = (got, shot, i, j)
 
         # 3b. Best take ----------------------------------------------------------
-        # The planner model looks at frames of every take and marks them; the best one goes on to be upscaled.
+        # The planner model compares frames of the takes; the best one goes on to be upscaled.
         for stem, (got, shot, i, j) in sorted(cands.items()):
             k_p = f"pick/{stem}"
             pick_path = os.path.join(takes_dir, stem + ".pick.json")
@@ -970,32 +974,46 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
             if who == "mine":
                 worked = True
                 t0 = time.time()
-                marks = {}
+                duels = []
+                best = min(got)
                 if len(got) > 1:
                     doing(f"choosing the best take of scene {i + 1} shot {j + 1}")
-                    for t, (path, ht) in sorted(got.items()):
-                        try:
-                            out, err = R.run_prompt(server, judge_graph(R.upload(server, path),
-                                                                        shot.get("subject") or shot.get("image", "")[:200],
-                                                                        _seed("judge", ht)), timeout)
-                            marks[t] = _judge_marks(_json_from(R.output_text(out) if out else ""))
-                        except Exception as e:  # noqa: BLE001
-                            err, marks[t] = str(e), None
-                        if marks[t] is None and not told["judge"]:
-                            log(f"Note: a take couldn't be judged ({err or 'no clear answer'}) - "
-                                f"takes without a mark only win if no other take has one")
-                            told["judge"] = True
-                scored = {t: m["total"] for t, m in marks.items() if m}
-                best = max(sorted(scored), key=lambda t: scored[t]) if scored else min(got)
+                    wanted = shot.get("subject") or shot.get("image", "")[:200]
+                    names = {}
+                    for t in sorted(got)[1:]:           # the take kept so far against the next one
+                        said = []
+                        for first, second in ((best, t), (t, best)):       # asked both ways round
+                            ans, err = None, None
+                            try:
+                                for t_ in (first, second):
+                                    if t_ not in names:
+                                        names[t_] = R.upload(server, got[t_][0])
+                                out, err = R.run_prompt(server, judge_graph(names[first], names[second], wanted,
+                                                                            _seed("judge", got[first][1], got[second][1])),
+                                                        timeout)
+                                ans = _judge_answer(_json_from(R.output_text(out) if out else ""))
+                            except Exception as e:  # noqa: BLE001
+                                err = str(e)
+                            if ans is None and not told["judge"]:
+                                log(f"Note: the checker couldn't compare two takes ({err or 'no clear answer'}) - "
+                                    f"when that happens the earlier take is kept")
+                                told["judge"] = True
+                            # which take this answer prefers (None = no difference seen / no answer)
+                            said.append(None if not ans or ans["better"] == "same"
+                                        else first if ans["better"] == "A" else second)
+                            duels.append({"a": first, "b": second, "answer": ans})
+                        if said[0] == t and said[1] == t:       # preferred whichever side it was shown on
+                            best = t
                 tmp = pick_path + f".{os.getpid()}.part"
                 with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump({"take": best, "takes": sorted(got), "marks": {str(t): m for t, m in marks.items()}}, f)
+                    json.dump({"take": best, "takes": sorted(got), "duels": duels}, f)
                 os.replace(tmp, pick_path)
                 remember(k_p, hp_)
                 if len(got) > 1:
                     team.timed("pick", time.time() - t0)
-                    log(f"Scene {i} shot {j + 1}: kept take {best + 1} of {takes} (marks: "
-                        + ", ".join(f"take {t + 1} = {scored[t] if t in scored else 'none'}" for t in sorted(got)) + ")")
+                    log(f"Scene {i} shot {j + 1}: kept take {best + 1} of {takes} "
+                        + ("(the checker preferred it both ways round)" if best != min(got)
+                           else "(no later take was clearly better)"))
                 team.release(k_p)
             try:
                 with open(pick_path, encoding="utf-8") as f:

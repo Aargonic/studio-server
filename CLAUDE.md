@@ -31,7 +31,7 @@ made on a Slurm GPU cluster, everything else is finished on this PC.
   The shot editor doubles as the storyboard view (`api_shots` → `review`); queue actions `redraw` / `approve`
   (`cluster_queue.review`) re-send with or without the stop.
 - Takes (opt `takes` 1-3 → `settings["takes"]`): extra takes are `take/<stem>/<t>` pieces in `results/raw/takes/`,
-  `judge_graph` (Qwen3.5 sees 4 frames) marks each, `pick/<stem>` keeps the best (`<stem>.pick.json`).
+  `judge_graph` (Qwen3.5 compares 4 frames of two takes, asked both ways round), `pick/<stem>` keeps the best (`<stem>.pick.json`).
 - `server_pack.py` — builds the per-project job zip (`projects\<p>\server\studio_<p>.zip`).
 - `server_files\` — what runs ON the cluster: `studio_job.sbatch`, `run_server.sh`,
   `studio_server_run.py` (ComfyUI runner, skips finished scenes), `studio_quality.py` ("Best" mode:
