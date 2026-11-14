@@ -55,6 +55,11 @@ as GPUs free up. Studio:
 - finishes the videos on this PC one at a time (voice, music, text, final video);
 - tells you when each one is ready. **Open** shows the finished video.
 
+A failed or cancelled video has a **Try again** button: it goes back to the
+cluster and keeps whatever was already made there. If Slurm hands a job a node
+whose graphics card has dropped out, the job stops at once, notes that node,
+and Studio sends the video again to a different one by itself.
+
 The queue is saved, so if you close Studio, the cluster keeps working and
 Studio carries on when you open it again. If a job uses up the cluster's time
 limit (3 days on bigbatch and biggpu), Studio sends it again by itself, up to

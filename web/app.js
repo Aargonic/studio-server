@@ -1094,6 +1094,7 @@ function cqRow(it) {
   };
   if (it.state === "done") add("Open", "ghost", () => queueAction("open", it.id));
   if (it.state === "done" && it.quality === "best") add("Edit shots", "ghost", () => openShotEditor(it.project_id, it.title));
+  if (["failed", "cancelled"].includes(it.state)) add("Try again", "ghost", () => queueAction("retry", it.id));
   if (active) add("Cancel", "link", () => queueAction("cancel", it.id));
   else add("Remove", "link", () => queueAction("remove", it.id));
   return li;

@@ -149,6 +149,28 @@ def cancel(item_id: str) -> dict:
     return it
 
 
+def retry(item_id: str) -> dict:
+    """Sends a failed or cancelled video to the cluster again (everything already made there is kept)."""
+    with LOCK:
+        items_ = _load()
+        it = next((x for x in items_ if x["id"] == item_id), None)
+        if not it:
+            raise ValueError("That video isn't in the queue any more.")
+        if it["state"] not in ("failed", "cancelled"):
+            raise ValueError("Only a failed or cancelled video can be sent again.")
+        if not it.get("opts"):
+            raise ValueError("This entry is too old to send again - load its script and press go.")
+        if any(x["project_id"] == it["project_id"] and x["state"] in ACTIVE for x in items_):
+            raise ValueError("This video is already in the cluster queue.")
+        it.update(state="new", error=None, detail="Waiting to upload", progress=0.0, job_id=None, job_ids=[],
+                  gpus_running=0, eta=None, bad_nodes=0, continues=0, running_since=None, final=None,
+                  finish_job=None, updated=time.time())
+        _save(items_)
+    _wake.set()
+    _poke.set()
+    return it
+
+
 def remove(item_id: str):
     with LOCK:
         items_ = _load()

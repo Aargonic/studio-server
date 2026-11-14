@@ -618,6 +618,8 @@ def api_cluster_queue_action(body):
     try:
         if action == "cancel":
             cluster_queue.cancel(iid)
+        elif action == "retry":
+            cluster_queue.retry(iid)
         elif action == "remove":
             cluster_queue.remove(iid)
         elif action == "clear":
