@@ -285,6 +285,7 @@ def _progress(log_line: str, scenes: int) -> tuple:
     return 0.0, "Starting ComfyUI on the cluster"
 
 
+MAX_BAD_NODES = 5        # times a video is re-sent because Slurm gave it a node with a broken GPU
 FINISH_BASE, FINISH_PER_SCENE = 90, 25      # rough seconds this PC needs after the clips are back
 
 
@@ -303,6 +304,7 @@ def _team_state(x: dict, states: dict):
     # The state that explains a video that stopped: time limit first (it gets sent again)
     out["state"] = next((s["state"] for s in ended if s["state"].startswith("TIMEOUT")),
                         ended[-1]["state"] if ended else (running or [w for _, w in waiting])[0]["state"])
+    out["bad_node"] = any("no working GPU" in (s.get("last") or "") for s in ended)
     lasts = [s.get("last", "") for s in running + ended if s.get("last")]
     out["last"] = max(lasts, key=lambda l: l[:10]) if lasts else ""
     lines = [l for s in running for l in s.get("tail", [])]
@@ -385,6 +387,15 @@ def _watcher():
                                   f"to carry on ({n} of {MAX_CONTINUES})")
                     _update(x["id"], state="new", continues=n, running_since=None, error=None,
                             detail=f"Job {x['job_id']} ran out of cluster time - sending it again to carry on")
+                    _wake.set()
+                elif st.get("bad_node") and x.get("bad_nodes", 0) < MAX_BAD_NODES:
+                    # It was given a node whose graphics card has dropped out. The job noted that node on
+                    # the cluster; sending it again makes Slurm pick a different one.
+                    n = x.get("bad_nodes", 0) + 1
+                    _log(x["id"], f"[Cluster] Job {x['job_id']} landed on a node with no working GPU - "
+                                  f"sending it again to a different node ({n} of {MAX_BAD_NODES})")
+                    _update(x["id"], state="new", bad_nodes=n, running_since=None, error=None,
+                            detail="The cluster gave it a node with a broken GPU - sending it to another one")
                     _wake.set()
                 else:
                     tail = st.get("last") or st["state"]

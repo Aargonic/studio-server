@@ -53,6 +53,8 @@ if ! [[ "$NGPU" =~ ^[0-9]+$ && "$NGPU" -ge 1 ]]; then
   # A node whose graphics card has dropped out would make the clips on its processor, hundreds of times slower
   echo "ERROR: this node ($(hostname)) has no working GPU right now (nvidia-smi finds none) - stopping this job." >&2
   echo "ERROR: no working GPU on $(hostname) - this job stops; any other GPUs on this video carry on"
+  # Remember the node for a day, so Studio's next jobs ask Slurm not to use it (see cluster.py)
+  echo "$(date +%s) ${SLURMD_NODENAME:-$(hostname -s)}" >> "$(dirname "$WORK")/bad_nodes.txt" 2>/dev/null || true
   exit 1
 fi
 WANT=${STUDIO_GPUS:-1}

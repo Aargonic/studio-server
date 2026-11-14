@@ -359,11 +359,18 @@ if [[ "$lim" =~ ^[0-9]+$ ]] && (( lim > 0 && jobs > lim )); then
   echo "[Cluster] This cluster lets one person run $lim job(s) at once on {partition}: using $lim GPU job(s) instead of $want"
   jobs=$lim
 fi
+# Nodes where a Studio job found no working GPU in the last day: ask Slurm to leave them out
+bad=$(awk -v now="$(date +%s)" 'now - $1 < 86400 && $2 ~ /^[A-Za-z0-9_-]+$/ {{print $2}}' ../bad_nodes.txt 2>/dev/null | sort -u | paste -sd, -)
+ex=""
+if [ -n "$bad" ]; then
+  ex="--exclude=$bad"
+  echo "[Cluster] Leaving out node(s) whose GPU isn't working: $bad"
+fi
 echo "[Cluster] Submitting to partition {partition} ($jobs GPU job(s))"
 run="r$(date +%s)"
 n=0
 for k in $(seq 1 $jobs); do
-  jid=$(sbatch --parsable --partition={partition} --export=ALL,STUDIO_GPUS=$want,STUDIO_RUN=$run studio_job.sbatch) || break
+  jid=$(sbatch --parsable --partition={partition} $ex --export=ALL,STUDIO_GPUS=$want,STUDIO_RUN=$run studio_job.sbatch) || break
   echo "STUDIO_JOB=${{jid%%;*}}"
   n=$((n + 1))
 done
