@@ -214,7 +214,7 @@ async function refreshComfy() {
 const SE = { project: null, data: null, sel: null, kind: "ai" };
 
 async function openShotEditor(projectId, title) {
-  SE.project = projectId; SE.sel = null;
+  SE.project = projectId; SE.sel = null; SE.title = title || "";
   $("#shots-title").textContent = title ? `Edit shots: ${title}` : "Edit shots";
   $("#shots-modal").hidden = false;
   document.body.classList.add("modal-open");
@@ -263,13 +263,27 @@ function renderShots() {
     });
     box.appendChild(el);
   });
-  const n = d.cluster_shots;
-  $("#se-apply").textContent = n ? `Remake ${n} shot${n === 1 ? "" : "s"} on the cluster` : "Finish the video again";
-  $("#se-apply").disabled = !d.edited_scenes;
-  $("#se-sub").textContent = d.edited_scenes
-    ? (n ? `${n} AI shot${n === 1 ? "" : "s"} will be made on the cluster (only those), then the video is finished here.`
-         : "Your changes are made on this PC: press the button to finish the video again (a few minutes).")
-    : "Click a shot to change it. Only the shots you change are made again.";
+  const n = d.cluster_shots, rv = d.review;
+  $("#shots-title").textContent = (rv ? "Storyboard" : "Edit shots") + (SE.title ? `: ${SE.title}` : "");
+  $("#se-redraw").hidden = !(rv && rv.redraw);
+  if (rv) {
+    // The video is waiting for you: these are the pictures it will be animated from
+    $("#se-redraw").textContent = `Draw the ${rv.redraw} changed picture${rv.redraw === 1 ? "" : "s"} again`;
+    $("#se-apply").textContent = "Approve - animate it";
+    $("#se-apply").disabled = false;
+    $("#se-apply").className = "btn " + (rv.redraw ? "ghost" : "primary");
+    $("#se-sub").textContent = rv.redraw
+      ? `You changed ${rv.redraw} picture${rv.redraw === 1 ? "" : "s"}. Have ${rv.redraw === 1 ? "it" : "them"} drawn again to see the result first (a few minutes each, once a GPU is free), or approve and the new one${rv.redraw === 1 ? " goes" : "s go"} straight into the video without you seeing ${rv.redraw === 1 ? "it" : "them"} first.`
+      : "These are the pictures your video will be made from. Click one to change what it shows or to get another version. Nothing is animated until you approve.";
+  } else {
+    $("#se-apply").className = "btn primary";
+    $("#se-apply").textContent = n ? `Remake ${n} shot${n === 1 ? "" : "s"} on the cluster` : "Finish the video again";
+    $("#se-apply").disabled = !d.edited_scenes;
+    $("#se-sub").textContent = d.edited_scenes
+      ? (n ? `${n} AI shot${n === 1 ? "" : "s"} will be made on the cluster (only those), then the video is finished here.`
+           : "Your changes are made on this PC: press the button to finish the video again (a few minutes).")
+      : "Click a shot to change it. Only the shots you change are made again.";
+  }
   const w = $("#se-watch");
   w.hidden = !d.final;
   if (d.final) w.href = d.final;
@@ -300,6 +314,9 @@ function fillShotForm() {
   const { sc, sh } = cur;
   $("#se-none").hidden = true; $("#se-form").hidden = false;
   $("#se-which").textContent = `Scene ${sc.index + 1}, shot ${sh.index + 1}`;
+  const big = $("#se-big-a");               // the drawn picture, large (click = full size)
+  big.hidden = !(sh.still && (sh.kind || "ai") === "ai");
+  if (!big.hidden) { big.href = sh.still; $("#se-big").src = sh.still; }
   $("#se-image").value = sh.image || "";
   $("#se-motion").value = sh.motion || "";
   const dg = sh.diagram || {};
@@ -374,7 +391,22 @@ function initShotEditor() {
     try { await loadShots(await api("/api/shots/revert", { project_id: SE.project, scene: SE.sel.scene })); fillShotForm(); }
     catch (e) { toast(e.message, "error"); }
   });
+  $("#se-redraw").addEventListener("click", async () => {
+    try {
+      await queueAction("redraw", SE.data.review.id, true);
+      toast("Sent: the changed pictures are drawn again, then Studio shows you the storyboard again.", "ok", 8000);
+      closeShotEditor();
+    } catch (e) { toast(e.message, "error", 8000); }
+  });
   $("#se-apply").addEventListener("click", async () => {
+    if (SE.data.review) {
+      try {
+        await queueAction("approve", SE.data.review.id, true);
+        toast("Approved: the video is on its way to be animated.", "ok", 7000);
+        closeShotEditor();
+      } catch (e) { toast(e.message, "error", 8000); }
+      return;
+    }
     try {
       const r = await api("/api/shots/apply", { project_id: SE.project });
       if (r.queued) {
@@ -763,6 +795,8 @@ async function startGeneration() {
       presenter: GEN.visuals === "server" && QL.quality === "best" ? $("#cl-presenter").value : "off",
       presenter_look: $("#cl-presenter-look").value,
       gpus: Number($("#cl-gpus").value) || 1,
+      takes: Number($("#cl-takes").value) || 1,
+      storyboard: $("#cl-storyboard").checked,
       pexels_key: $("#gen-key").value.trim(),
     });
     if (r.queued) {
@@ -1009,6 +1043,8 @@ function applyClusterQuality() {
   $("#cl-sfx-group").hidden = !best;
   $("#cl-mix-row").hidden = !best;
   $("#cl-presenter-row").hidden = !best;
+  $("#cl-story-row").hidden = !best;
+  $("#cl-takes-row").hidden = !best;
   $("#cl-presenter-look-f").hidden = $("#cl-presenter").value === "off";
   $("#cl-mix-hint").textContent = "The planner uses animated diagrams for how-it-works moments"
     + (INFO.pexels_key_set ? ", and stock footage for everyday things"
@@ -1046,6 +1082,11 @@ function initClusterQuality() {
   if (/^([1-9]|10)$/.test(recall("studio.clGpus") || "")) gpus.value = recall("studio.clGpus");
   gpus.addEventListener("change", () => store("studio.clGpus", gpus.value));
   $("#cl-partition").addEventListener("change", () => renderNodes());
+  const story = $("#cl-storyboard"), takes = $("#cl-takes");     // storyboard first / takes per shot, remembered
+  story.checked = recall("studio.clStoryboard") === "1";
+  story.addEventListener("change", () => store("studio.clStoryboard", story.checked ? "1" : "0"));
+  if (["1", "2", "3"].includes(recall("studio.clTakes"))) takes.value = recall("studio.clTakes");
+  takes.addEventListener("change", () => store("studio.clTakes", takes.value));
   applyClusterQuality();
 }
 
@@ -1069,7 +1110,7 @@ function initFinish() {
 const CQ = { timer: null, items: [] };
 const CQ_LABEL = { new: "Waiting", sending: "Sending", queued: "Queued", running: "On the GPU",
   downloading: "Downloading", waiting: "Next here", finishing: "Finishing", done: "Done",
-  failed: "Failed", cancelled: "Cancelled" };
+  failed: "Failed", cancelled: "Cancelled", review: "Your turn" };
 
 function cqRow(it) {
   const li = document.createElement("li");
@@ -1093,6 +1134,7 @@ function cqRow(it) {
     b.addEventListener("click", fn); acts.appendChild(b);
   };
   if (it.state === "done") add("Open", "ghost", () => queueAction("open", it.id));
+  if (it.state === "review") add("Look at the storyboard", "primary", () => openShotEditor(it.project_id, it.title));
   if (it.state === "done" && it.quality === "best") add("Edit shots", "ghost", () => openShotEditor(it.project_id, it.title));
   if (["failed", "cancelled"].includes(it.state)) add("Try again", "ghost", () => queueAction("retry", it.id));
   if (active) add("Cancel", "link", () => queueAction("cancel", it.id));
@@ -1110,7 +1152,7 @@ function etaText(it) {
   const span = m < 2 ? "a minute or two" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
   const at = new Date(it.eta * 1000);
   const day = at.toDateString() === new Date().toDateString() ? "" : at.toLocaleDateString([], { weekday: "short" }) + " ";
-  return `about ${span} left · ready around ${day}${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+  return `about ${span} left · ${it.stage === "storyboard" ? "storyboard" : "ready"} around ${day}${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
 }
 
 function ago(t) {
@@ -1123,14 +1165,17 @@ function cqLead(it) {
   const box = $("#cq-lead");
   if (!it) { box.hidden = true; box.innerHTML = ""; return; }
   const wasOpen = box.querySelector("details")?.open;
-  const idx = CQ_STEPS.findIndex(([, st]) => st.includes(it.state));
+  // "Storyboard first" videos have one more step: you looking at the pictures
+  const steps = it.stage === "storyboard" || it.rounds
+    ? [...CQ_STEPS.slice(0, 3), ["Storyboard", ["review"]], ...CQ_STEPS.slice(3)] : CQ_STEPS;
+  const idx = steps.findIndex(([, st]) => st.includes(it.state));
   const finished = ["done"].includes(it.state);
   const pct = Math.round((it.progress || 0) * 100);
   const phaseStart = { sending: it.started, queued: it.submitted, running: it.running_since }[it.state];
   const lines = (it.state === "running" || it.state === "queued") && it.cluster_tail?.length ? it.cluster_tail : (it.log || []);
   box.hidden = false;
   box.innerHTML = `<div class="l-head"><div class="l-title"></div><span class="cq-state ${it.state}"></span></div>
-    <ol class="cq-steps">${CQ_STEPS.map(([name], k) =>
+    <ol class="cq-steps">${steps.map(([name], k) =>
       `<li class="${finished || k < idx ? "done" : k === idx ? "active" : ""}">${name}</li>`).join("")}</ol>
     <div class="cq-big"><div class="cq-bar"><i style="width:${pct}%"></i></div><div class="cq-pct">${pct}%</div></div>
     <div class="l-detail"></div><div class="l-meta"></div>
@@ -1140,7 +1185,7 @@ function cqLead(it) {
   box.querySelector(".cq-state").textContent = CQ_LABEL[it.state] || it.state;
   box.querySelector(".l-detail").textContent = it.state === "failed" && it.error ? `${it.detail}: ${it.error}` : it.detail;
   const meta = [etaText(it), it.job_id ? `Slurm job ${it.job_id}${it.gpus > 1 ? ` + ${it.gpus - 1} more` : ""}` : "",
-    it.gpus > 1 ? `${it.partition}, ${it.gpus} GPUs` : it.partition,
+    it.gpus > 1 ? `${it.partition}, ${it.gpus} GPUs` : it.partition, it.takes > 1 ? `${it.takes} takes per shot` : "",
     `${it.scenes} scene${it.scenes === 1 ? "" : "s"}${it.shots ? `, ${it.shots} shots` : ""}`,
     phaseStart ? `this step: ${ago(phaseStart)}` : "", `added ${ago(it.added)} ago`].filter(Boolean);
   box.querySelector(".l-meta").textContent = meta.join(" · ");
@@ -1157,6 +1202,7 @@ function cqLead(it) {
     b.addEventListener("click", fn); acts.appendChild(b);
   };
   if (it.state === "done") add("Open video", "ghost", () => queueAction("open", it.id));
+  if (it.state === "review") add("Look at the storyboard", "primary", () => openShotEditor(it.project_id, it.title));
   if (it.state === "done" && it.quality === "best") add("Edit shots", "ghost", () => openShotEditor(it.project_id, it.title));
   if (!["done", "failed", "cancelled"].includes(it.state)) add("Cancel", "link", () => queueAction("cancel", it.id));
 }
@@ -1198,12 +1244,12 @@ async function refreshQueue(soon) {
   CQ.timer = setTimeout(refreshQueue, soon || busy ? 5000 : 30000);
 }
 
-async function queueAction(action, id) {
+async function queueAction(action, id, strict) {
   if (action === "cancel" && !confirm("Stop this video? If it's on the cluster, its Slurm job is cancelled (scancel).")) return;
   try {
     const r = await api("/api/cluster/queue", { action, id });
     CQ.items = r.items; renderQueue();
-  } catch (e) { toast(e.message, "error"); }
+  } catch (e) { if (strict) throw e; toast(e.message, "error"); }
 }
 
 const CL = { state: null };

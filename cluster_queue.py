@@ -6,6 +6,8 @@ Pressing go (Visuals: Server) adds the video here. Studio then, on its own:
   sending      uploads the job and runs sbatch (one upload at a time)
   queued       Slurm has it (job number shown), waiting for a free GPU
   running      the clips are being made on the cluster
+  review       "storyboard first": the pictures are drawn and downloaded, nothing is animated
+               until you approve them (or change some and have those drawn again)
   downloading  fetching studio_results.zip
   waiting      clips are here, waiting for this PC to be free
   finishing    narration + final video on this PC (one video at a time)
@@ -26,7 +28,7 @@ import server_pack
 
 QUEUE_FILE = os.path.join(cluster.DIR, "queue.json")
 LOCK = threading.RLock()
-ACTIVE = ("new", "sending", "queued", "running", "downloading", "waiting", "finishing")
+ACTIVE = ("new", "sending", "queued", "running", "review", "downloading", "waiting", "finishing")
 MAX_CONTINUES = 3                 # automatic re-sends after a job hits the cluster's time limit
 _stopping = threading.Event()
 _hooks = {}            # set by app.start(): finish(project_dir, opts) -> Job, jobs -> dict
@@ -89,7 +91,7 @@ def _make_pack(project_dir: str, opts: dict) -> dict:
                                               "stock": opts.get("mix_stock", False)},
                                              {"where": opts.get("presenter", "off"),
                                               "look": opts.get("presenter_look", "")},
-                                             opts.get("voice"))
+                                             opts.get("voice"), _takes(opts))
     return server_pack.make_pack(project_dir, opts["workflow_path"], opts["style"], opts["clip_frames"],
                                  opts.get("upscale", "off"), opts.get("smooth", True))
 
@@ -106,6 +108,18 @@ def _gpus(opts: dict) -> int:
         return 1
 
 
+def _takes(opts: dict) -> int:
+    try:
+        return max(1, min(3, int((opts or {}).get("takes") or 1)))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _stop(it: dict) -> str:
+    """Where this entry's cluster jobs stop: "stills" while its storyboard hasn't been approved."""
+    return "stills" if it.get("stage") == "storyboard" else ""
+
+
 def add(project_id: str, project_dir: str, title: str, opts: dict) -> dict:
     with LOCK:
         items_ = _load()
@@ -119,6 +133,8 @@ def add(project_id: str, project_dir: str, title: str, opts: dict) -> dict:
           "models_total": len(dict.fromkeys(info.get("models") or [])),
           "quality": opts.get("quality", "standard"), "partition": partition, "gpus": _gpus(opts),
           "folder": info["folder"], "zip": info["zip"], "signature": info["signature"],
+          "takes": _takes(opts) if opts.get("quality") == "best" else 1,
+          "stage": "storyboard" if opts.get("storyboard") and opts.get("quality") == "best" and not skip else None,
           "job_id": None, "state": "waiting" if skip else "new",
           "detail": "Clips already made - waiting to finish here" if skip else "Waiting to upload",
           "progress": 0.0, "added": time.time(), "updated": time.time(),
@@ -165,6 +181,27 @@ def retry(item_id: str) -> dict:
         it.update(state="new", error=None, detail="Waiting to upload", progress=0.0, job_id=None, job_ids=[],
                   gpus_running=0, eta=None, bad_nodes=0, continues=0, running_since=None, final=None,
                   finish_job=None, updated=time.time())
+        _save(items_)
+    _wake.set()
+    _poke.set()
+    return it
+
+
+def review(item_id: str, approve: bool) -> dict:
+    """After looking at the storyboard: approve=True sends the video on to be animated; False has the
+    pictures you changed drawn again (and shows you the storyboard again)."""
+    with LOCK:
+        items_ = _load()
+        it = next((x for x in items_ if x["id"] == item_id), None)
+        if not it:
+            raise ValueError("That video isn't in the queue any more.")
+        if it["state"] != "review":
+            raise ValueError("This video isn't waiting for you to look at its storyboard.")
+        it.update(state="new", error=None, progress=0.0, job_id=None, job_ids=[], gpus_running=0, eta=None,
+                  bad_nodes=0, continues=0, running_since=None, updated=time.time(),
+                  stage=None if approve else "storyboard",
+                  detail="Storyboard approved - sending it to be animated" if approve
+                  else "Sending your changes - the changed pictures are drawn again")
         _save(items_)
     _wake.set()
     _poke.set()
@@ -265,14 +302,15 @@ def _sender():
         if nxt.get("opts"):
             try:
                 info = _make_pack(os.path.join(_hooks["projects"], nxt["project_id"]), nxt["opts"])
-                nxt.update(zip=info["zip"], folder=info["folder"])
-                _update(iid, zip=info["zip"], folder=info["folder"],
+                nxt.update(zip=info["zip"], folder=info["folder"], signature=info["signature"])
+                _update(iid, zip=info["zip"], folder=info["folder"], signature=info["signature"],
                         models_total=len(dict.fromkeys(info.get("models") or [])))
             except Exception as e:  # noqa: BLE001 - keep the pack made when it was added
                 _log(iid, f"(couldn't re-pack, sending the original: {e})")
         try:
             ids = cluster.submit_jobs(nxt["zip"], nxt["folder"], nxt["partition"],
-                                      on_line=lambda l, i=iid: _log(i, l), gpus=_gpus(nxt.get("opts")))
+                                      on_line=lambda l, i=iid: _log(i, l), gpus=_gpus(nxt.get("opts")),
+                                      stop=_stop(nxt))
             job_id = ids[0]
         except cluster.ClusterError as e:
             _update(iid, state="failed", error=str(e), detail="Couldn't send it to the cluster")
@@ -327,7 +365,8 @@ def _top_up(x: dict, st: dict):
     if not (st["bad_ids"] and x.get("run") and 0 < len(alive) < want and x.get("topups", 0) < MAX_TOPUPS):
         return
     try:
-        new = cluster.submit_more(x["folder"], x["partition"], want - len(alive), _gpus(x.get("opts")), x["run"])
+        new = cluster.submit_more(x["folder"], x["partition"], want - len(alive), _gpus(x.get("opts")), x["run"],
+                                  _stop(x))
     except cluster.ClusterError:
         return
     ids = alive + new
@@ -347,6 +386,7 @@ def _team_state(x: dict, states: dict):
     ended = [s for _, s in sts if not s["active"]]
     out = {"jobs": len(ids), "running": len(running), "waiting_ids": [j for j, _ in waiting],
            "active": bool(running or waiting), "results": any(s["results"] for _, s in sts),
+           "story": _stop(x) == "stills" and any(s.get("story") for _, s in sts),
            "reason": waiting[0][1].get("reason") if waiting else "", "eta": None, "p": 0.0, "d": ""}
     # The state that explains a video that stopped: time limit first (it gets sent again)
     out["state"] = next((s["state"] for s in ended if s["state"].startswith("TIMEOUT")),
@@ -369,7 +409,8 @@ def _team_state(x: dict, states: dict):
         if prog.get("eta") is not None and running:
             age = max(0, (now or prog.get("t") or 0) - (prog.get("t") or 0))
             left = max(0, float(prog["eta"]) - age)
-            out["eta"] = time.time() + left + FINISH_BASE + FINISH_PER_SCENE * int(x.get("scenes") or 0)
+            out["eta"] = time.time() + left + (0 if _stop(x) else
+                                               FINISH_BASE + FINISH_PER_SCENE * int(x.get("scenes") or 0))
     else:
         out["p"], out["d"] = _progress(out["last"], x["scenes"])
     return out
@@ -397,7 +438,7 @@ def _watcher():
                 st = _team_state(x, states)
                 if not st:
                     continue
-                if st["results"]:
+                if st["results"] or st["story"]:
                     if st["waiting_ids"]:        # GPUs that never got a turn: nothing left for them to do
                         cluster.cancel(st["waiting_ids"])
                 elif st["active"]:
@@ -416,7 +457,24 @@ def _watcher():
                                 gpus_running=st["running"], eta=st["eta"],
                                 cluster_tail=st.get("tail", [])[-12:], **extra)
                     continue
-                if st["results"]:
+                if st["story"] and not st["results"]:
+                    # Storyboard first: fetch the pictures and wait for you to look at them
+                    _update(x["id"], state="downloading", progress=1.0, detail="Downloading the storyboard",
+                            gpus_running=0, eta=None)
+                    project_dir = os.path.join(_hooks["projects"], x["project_id"])
+                    dest = os.path.join(server_pack.server_dir(project_dir), "studio_storyboard.zip")
+                    try:
+                        cluster.fetch(x["folder"], dest, "studio_storyboard.zip")
+                        r = server_pack.import_storyboard(project_dir, dest)
+                        n = int(x.get("rounds") or 0) + 1
+                        bad = f" ({len(r['failed'])} scene(s) have a picture that failed)" if r["failed"] else ""
+                        _update(x["id"], state="review", progress=1.0, rounds=n, review_since=time.time(),
+                                detail=(f"Storyboard ready: {r['stills']} pictures{bad} - look at them and approve"
+                                        if n == 1 else
+                                        f"Storyboard updated: {r['new']} new picture(s){bad} - look and approve"))
+                    except (cluster.ClusterError, ValueError) as e:
+                        _update(x["id"], state="failed", error=str(e), detail="Downloading the storyboard failed")
+                elif st["results"]:
                     _update(x["id"], state="downloading", progress=1.0, detail="Downloading the clips",
                             gpus_running=0, eta=None)
                     project_dir = os.path.join(_hooks["projects"], x["project_id"])

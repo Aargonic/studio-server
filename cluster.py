@@ -325,11 +325,20 @@ def submit(zip_path: str, folder: str, partition: str, on_line=None) -> str:
     return submit_jobs(zip_path, folder, partition, on_line, 1)[0]
 
 
-def submit_jobs(zip_path: str, folder: str, partition: str, on_line=None, gpus: int = 1) -> list:
+def _stop_export(stop: str) -> str:
+    """The sbatch --export part that makes a job stop early ("stills" = storyboard first)."""
+    if stop not in ("", "stills"):
+        raise ClusterError("Bad stop point.")
+    return f",STUDIO_STOP={stop}" if stop else ""
+
+
+def submit_jobs(zip_path: str, folder: str, partition: str, on_line=None, gpus: int = 1, stop: str = "") -> list:
     """Upload, unzip, fetch missing models, then sbatch once per GPU (the copies share the job folder and
     split the work - server_files/studio_team.py). Returns the Slurm job ids; fewer than asked if the
-    cluster doesn't let one person run that many at once."""
+    cluster doesn't let one person run that many at once. stop="stills": only the plan and the stills
+    are made (storyboard first), packed as studio_storyboard.zip."""
     gpus = max(1, min(MAX_GPUS, int(gpus or 1)))
+    stop_x = _stop_export(stop or "")
     t = transport()
     if not re.fullmatch(r"[A-Za-z0-9_\-.]+", folder) or not re.fullmatch(r"[A-Za-z0-9_\-]+", partition):
         raise ClusterError("Bad job name or partition.")
@@ -344,7 +353,7 @@ cd ~/{REMOTE_BASE} || fail "no ~/{REMOTE_BASE} folder"
 [ -f {folder}.zip ] || fail "the upload didn't arrive ({folder}.zip missing)"
 python3 -m zipfile -e {folder}.zip . || fail "couldn't unzip {folder}.zip"
 cd {folder} || fail "unzipped folder {folder} missing"
-rm -f studio_results.zip results/progress.json
+rm -f studio_results.zip studio_storyboard.zip results/progress.json
 echo "[Cluster] Checking the model files (downloads any that are missing - can take a while the first time)"
 # The download runs on the cluster by itself (setsid), so closing Studio or losing
 # the connection doesn't stop it; pressing go again just follows it.
@@ -373,7 +382,7 @@ run="r$(date +%s)"
 echo "STUDIO_RUN=$run"
 n=0
 for k in $(seq 1 $jobs); do
-  jid=$(sbatch --parsable --partition={partition} $ex --export=ALL,STUDIO_GPUS=$want,STUDIO_RUN=$run studio_job.sbatch) || break
+  jid=$(sbatch --parsable --partition={partition} $ex --export=ALL,STUDIO_GPUS=$want,STUDIO_RUN=$run{stop_x} studio_job.sbatch) || break
   echo "STUDIO_JOB=${{jid%%;*}}"
   n=$((n + 1))
 done
@@ -389,16 +398,17 @@ done
     return ids
 
 
-def submit_more(folder: str, partition: str, count: int, gpus: int, run: str) -> list:
+def submit_more(folder: str, partition: str, count: int, gpus: int, run: str, stop: str = "") -> list:
     """Adds GPU jobs to a video that is already running (same job folder, same run name, so they join the
     others) - used to replace jobs that landed on a node that couldn't work. Returns the new job ids."""
     count, gpus = max(1, min(MAX_GPUS, int(count))), max(1, min(MAX_GPUS, int(gpus)))
     if not re.fullmatch(r"[A-Za-z0-9_\-.]+", folder) or not re.fullmatch(r"[A-Za-z0-9_\-]+", partition) \
             or not re.fullmatch(r"r\d+", str(run or "")):
         raise ClusterError("Bad job name, partition or run.")
+    stop_x = _stop_export(stop or "")
     script = f"""cd ~/{REMOTE_BASE}/{folder} || exit 1
 {_EXCLUDE}for k in $(seq 1 {count}); do
-  jid=$(sbatch --parsable --partition={partition} $ex --export=ALL,STUDIO_GPUS={gpus},STUDIO_RUN={run} studio_job.sbatch) || break
+  jid=$(sbatch --parsable --partition={partition} $ex --export=ALL,STUDIO_GPUS={gpus},STUDIO_RUN={run}{stop_x} studio_job.sbatch) || break
   echo "STUDIO_JOB=${{jid%%;*}}"
 done
 """
@@ -430,7 +440,8 @@ tail -n 12 studio_job_{job_id}.out 2>/dev/null
 
 
 def status_many(jobs: list) -> dict:
-    """Every queued Studio job in one SSH call: {job_id: {state, active, reason, results, last, tail,
+    """Every queued Studio job in one SSH call: {job_id: {state, active, reason, results, story (the
+    storyboard is packed), last, tail,
     progress (the job folder's results/progress.json, or None), now (the cluster's clock)}}."""
     jobs = [(str(j), f) for j, f in jobs if re.fullmatch(r"\d+", str(j)) and re.fullmatch(r"[A-Za-z0-9_\-.]+", f)]
     if not jobs:
@@ -442,7 +453,7 @@ def status_many(jobs: list) -> dict:
         lines.append(
             f'q=$(squeue -h -j {j} -o "%T;%r" 2>/dev/null | head -1); '
             f'a=$(sacct -n -X -P -j {j} -o State 2>/dev/null | head -1); '
-            f'r=no; [ -f {d}/studio_results.zip ] && r=yes; '
+            f'r=no; [ -f {d}/studio_storyboard.zip ] && r=story; [ -f {d}/studio_results.zip ] && r=yes; '
             f'l=$(grep -E "Step [0-9]+/[0-9]+|Scene [0-9]+ \\(|Done in|ERROR|FAILED" {d}/studio_job_{j}.out 2>/dev/null | tail -1); '
             f'echo "JOB|{j}|$q|$a|$r|$l"; '
             f'tail -n 12 {d}/studio_job_{j}.out 2>/dev/null | sed "s/^/TAIL|{j}|/"')
@@ -474,15 +485,18 @@ def status_many(jobs: list) -> dict:
         qstate, _, reason = q.strip().partition(";")
         st = qstate or (acct.split()[0] if acct.strip() else "FINISHED")
         res[j] = {"state": st.upper(), "active": bool(qstate), "reason": reason.strip(),
-                  "results": results.strip() == "yes", "last": last.strip(), "tail": tails.get(j, []),
+                  "results": results.strip() == "yes", "story": results.strip() == "story",
+                  "last": last.strip(), "tail": tails.get(j, []),
                   "progress": progress.get(j), "now": now}
     if not res and code != 0:
         raise ClusterError(_last(out))
     return res
 
 
-def fetch(folder: str, dest: str):
-    transport().get(f"{REMOTE_BASE}/{folder}/studio_results.zip", dest)
+def fetch(folder: str, dest: str, name: str = "studio_results.zip"):
+    if name not in ("studio_results.zip", "studio_storyboard.zip"):
+        raise ClusterError("Bad file name.")
+    transport().get(f"{REMOTE_BASE}/{folder}/{name}", dest)
 
 
 def cancel(job_id):

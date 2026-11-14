@@ -41,6 +41,7 @@ h2 { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: va
 .title { flex: 1; font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
 .chip { flex: none; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; padding: 4px 10px;
   border-radius: 999px; background: var(--inset); color: var(--muted); }
+.chip.review { color: #2a1c00; background: #ffc857; }
 .chip.running, .chip.finishing { color: #d6ccff; background: rgba(138,109,255,.22); }
 .chip.queued, .chip.sending, .chip.new, .chip.downloading, .chip.waiting { color: #ffe2a8; background: rgba(245,184,59,.16); }
 .chip.done { color: #d9f5c8; background: rgba(143,214,107,.18); }
@@ -100,7 +101,7 @@ button.refresh { background: none; border: 1px solid var(--line); color: var(--m
 const $ = (s) => document.querySelector(s);
 const LABEL = { new: "Waiting", sending: "Sending", queued: "Queued", running: "On the GPU",
   downloading: "Downloading", waiting: "Next here", finishing: "Finishing", done: "Done",
-  failed: "Failed", cancelled: "Cancelled" };
+  failed: "Failed", cancelled: "Cancelled", review: "Your turn" };
 const STEPS = [["Send", ["new", "sending"]], ["Queue", ["queued"]], ["GPU", ["running"]],
   ["Download", ["downloading"]], ["Finish", ["waiting", "finishing"]]];
 const ACTIVE = (x) => !["done", "failed", "cancelled"].includes(x.state);
@@ -124,21 +125,24 @@ function etaLine(it, now) {
   if (it.state !== "running" || !it.eta) return "";
   const at = new Date(it.eta * 1000);
   const day = at.toDateString() === new Date().toDateString() ? "" : at.toLocaleDateString([], { weekday: "short" }) + " ";
-  return `About ${dur(Math.max(60, it.eta - now))} left · ready around ${day}${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+  return `About ${dur(Math.max(60, it.eta - now))} left · ${it.stage === "storyboard" ? "storyboard" : "ready"} around ${day}${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
 }
 
 function leadCard(it, now) {
-  const idx = STEPS.findIndex(([, st]) => st.includes(it.state));
+  const steps = it.stage === "storyboard" || it.state === "review"
+    ? [...STEPS.slice(0, 3), ["Storyboard", ["review"]], ...STEPS.slice(3)] : STEPS;
+  const idx = steps.findIndex(([, st]) => st.includes(it.state));
   const pct = Math.round((it.progress || 0) * 100);
   const phase = { sending: it.started, queued: it.submitted, running: it.running_since }[it.state];
   const gpus = it.gpus > 1 ? (it.state === "running" && it.gpus_running ? `${it.gpus_running} of ${it.gpus} GPUs working` : `${it.gpus} GPUs`) : "";
   const meta = [it.job_id ? `Slurm job ${it.job_id}` : "", it.partition, gpus,
-    it.scenes ? `${it.scenes} scenes${it.shots ? `, ${it.shots} shots` : ""}` : "",
+    it.scenes ? `${it.scenes} scenes${it.shots ? `, ${it.shots} shots` : ""}` : "", it.takes > 1 ? `${it.takes} takes per shot` : "",
     phase ? `this step ${since(phase, now)}` : "", it.continues ? `re-sent ${it.continues}×` : ""].filter(Boolean);
-  const detail = it.state === "failed" && it.error ? `${it.detail}: ${it.error}` : it.detail;
+  let detail = it.state === "failed" && it.error ? `${it.detail}: ${it.error}` : it.detail;
+  if (it.state === "review") detail += ". Open Studio on your PC to look and approve (this page only shows progress).";
   return `<div class="card lead">
     <div class="row"><div class="title">${esc(it.title)}</div><span class="chip ${it.state}">${LABEL[it.state] || esc(it.state)}</span></div>
-    <ol class="steps">${STEPS.map(([n], k) => `<li class="${it.state === "done" || k < idx ? "done" : k === idx ? "active" : ""}">${n}</li>`).join("")}</ol>
+    <ol class="steps">${steps.map(([n], k) => `<li class="${it.state === "done" || k < idx ? "done" : k === idx ? "active" : ""}">${n}</li>`).join("")}</ol>
     <div class="big"><div class="bar"><i style="width:${pct}%"></i></div><div class="pct">${pct}<small>%</small></div></div>
     <div class="detail ${it.state === "failed" ? "err" : ""}">${esc(detail)}</div>
     ${etaLine(it, now) ? `<div class="eta">${esc(etaLine(it, now))}</div>` : ""}

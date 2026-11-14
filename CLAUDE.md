@@ -25,6 +25,13 @@ made on a Slurm GPU cluster, everything else is finished on this PC.
   `server_files\studio_team.py` shares the work out with claim folders, heartbeats and per-item
   `results/made/` notes, and writes `results/progress.json` (steps, seconds left, GPUs alive), which
   `cluster.status_many` reads and `cluster_queue._team_state` turns into progress + `eta` for Studio and phone.
+- Storyboard first (opt `storyboard`, Best only): queue item `stage: "storyboard"` → jobs get `STUDIO_STOP=stills`
+  (sbatch `--export`), `studio_quality` stops after the stills and packs `studio_storyboard.zip`;
+  `status_many` reports `story`, the watcher imports it (`server_pack.import_storyboard`) and sets state `review`.
+  The shot editor doubles as the storyboard view (`api_shots` → `review`); queue actions `redraw` / `approve`
+  (`cluster_queue.review`) re-send with or without the stop.
+- Takes (opt `takes` 1-3 → `settings["takes"]`): extra takes are `take/<stem>/<t>` pieces in `results/raw/takes/`,
+  `judge_graph` (Qwen3.5 sees 4 frames) marks each, `pick/<stem>` keeps the best (`<stem>.pick.json`).
 - `server_pack.py` — builds the per-project job zip (`projects\<p>\server\studio_<p>.zip`).
 - `server_files\` — what runs ON the cluster: `studio_job.sbatch`, `run_server.sh`,
   `studio_server_run.py` (ComfyUI runner, skips finished scenes), `studio_quality.py` ("Best" mode:

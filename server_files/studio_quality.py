@@ -11,9 +11,15 @@ loaded once, not once per scene):
   2. Stills   Qwen-Image 2512 draws a still for every shot (16:9).
   3. Motion   Wan 2.2 image-to-video 14B animates each still (5 s, 720p,
               full 20 steps - or 4 steps with the Lightning LoRAs if "faster").
+              With "takes" 2 or 3 every shot is animated that many times and
+              Qwen3.5 looks at frames of each take and keeps the best one.
   4. Enhance  SeedVR2 7B restores each clip at 1080p (or 4K), FILM makes it
               48 fps (1080p only - at 4K the PC smooths it).
   5. Sound    Stable Audio 3 makes an ambience/effects bed for each scene.
+
+"Storyboard first" (the job is started with STUDIO_STOP=stills) stops after step 2
+and packs the stills as studio_storyboard.zip; Studio shows them, and the job is
+sent again to redraw changed stills or to carry on with steps 3-5.
 
 Everything is remembered in results/made/, so a stopped job (time limit) or an
 edited script only redoes what changed. Several GPUs can work on one video at
@@ -297,6 +303,68 @@ def s2v_graph(image_name: str, audio_name: str, prompt: str, seed: int, chunks: 
     return g
 
 
+JUDGE_VERSION = "judge-v1"
+JUDGE_FRAMES = (6, 28, 52, 76)          # of a clip's 81 frames
+JUDGE_SYSTEM = """You are a strict quality checker for AI-generated video clips. You get 4 frames of ONE short clip,
+in time order, and what the clip should show. Look closely for the typical faults of AI video:
+- faces: melted, smeared or changing faces, wrong eyes or teeth
+- bodies: wrong number of fingers, fused or extra limbs, impossible poses
+- objects: things that bend, melt, merge into each other or change shape between the frames; garbled lettering
+- stability: the scene or main subject changing identity, flicker, heavy blur or smearing, a picture that falls apart
+- match: does it show what it should
+Give each a mark from 0 (ruined) to 10 (no fault visible). If there are no people, give faces and bodies 10.
+Be critical: most clips have some fault. Return ONLY JSON, no other text:
+{"faces": 0, "bodies": 0, "objects": 0, "stability": 0, "match": 0, "problems": "a few words"}"""
+JUDGE_KEYS = ("faces", "bodies", "objects", "stability", "match")
+
+
+def judge_graph(video_name: str, wanted: str, seed: int) -> dict:
+    """The planner model (it can see) marks one take from 4 of its frames."""
+    g = {
+        "1": {"class_type": "LoadVideo", "inputs": {"file": video_name}},
+        "2": {"class_type": "GetVideoComponents", "inputs": {"video": ["1", 0]}},
+        "20": {"class_type": "CLIPLoader", "inputs": {"clip_name": M["llm"], "type": "stable_diffusion",
+                                                      "device": "default"}},
+        "21": {"class_type": "PrimitiveStringMultiline", "inputs": {"value": JUDGE_SYSTEM}},
+    }
+    frames = None
+    for n, k in enumerate(JUDGE_FRAMES):
+        g[f"f{n}"] = {"class_type": "ImageFromBatch", "inputs": {"image": ["2", 0], "batch_index": k, "length": 1}}
+        if frames is None:
+            frames = [f"f{n}", 0]
+        else:
+            g[f"b{n}"] = {"class_type": "ImageBatch", "inputs": {"image1": frames, "image2": [f"f{n}", 0]}}
+            frames = [f"b{n}", 0]
+    g["10"] = {"class_type": "ImageScale", "inputs": {"image": frames, "upscale_method": "area", "width": 768,
+                                                      "height": 432, "crop": "disabled"}}
+    g["22"] = {"class_type": "TextGenerate",
+               "inputs": {"clip": ["20", 0], "image": ["10", 0], "max_length": 200,
+                          "prompt": f"The clip should show: {str(wanted).strip()[:300]}\nMark this clip.",
+                          "sampling_mode": "on", "sampling_mode.temperature": 0.2,
+                          "sampling_mode.top_k": 40, "sampling_mode.top_p": 0.9,
+                          "sampling_mode.min_p": 0.05, "sampling_mode.repetition_penalty": 1.0,
+                          "sampling_mode.seed": seed, "thinking": False,
+                          "use_default_template": True, "system_prompt": ["21", 0]}}
+    g["23"] = {"class_type": "PreviewAny", "inputs": {"source": ["22", 0]}}
+    return g
+
+
+def _judge_marks(data) -> dict | None:
+    """The judge's answer as {"faces": 8, ..., "total": 41, "problems": "..."}; None if it isn't usable."""
+    if not isinstance(data, dict):
+        return None
+    out = {}
+    for k in JUDGE_KEYS:
+        try:
+            out[k] = max(0.0, min(10.0, float(data.get(k))))
+        except (TypeError, ValueError):
+            return None
+    # A fault that ruins a clip (a melted face) matters more than small ones everywhere: the worst mark counts double
+    out["total"] = round(sum(out[k] for k in JUDGE_KEYS) + min(out[k] for k in JUDGE_KEYS), 1)
+    out["problems"] = str(data.get("problems") or "")[:120]
+    return out
+
+
 def _file_hash(path: str) -> str:
     with open(path, "rb") as f:
         return hashlib.sha1(f.read()).hexdigest()[:16]
@@ -366,7 +434,8 @@ def _tidy_shot(x: dict, mix: dict, narration: str) -> dict:
 
 # Rough seconds per piece on a 24 GB GPU (Faster, Full), used for the time estimate until this run has
 # measured its own. "s2v" is per 5-second piece of presenter speech.
-EST = {"still": (45, 240), "raw": (600, 2700), "final": (600, 600), "sfx": (60, 60), "s2v": (600, 1260)}
+EST = {"still": (45, 240), "raw": (600, 2700), "final": (600, 600), "sfx": (60, 60), "s2v": (600, 1260),
+       "pick": (90, 90)}
 IMG_EXTS = (".png", ".jpg", ".webp")
 SFX_EXTS = (".flac", ".wav", ".mp3", ".opus")
 
@@ -391,8 +460,21 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
     style = settings.get("style_text") or ""
     target = (3840, 2160) if settings.get("resolution") == "4k" else (1920, 1080)
     want_sfx = bool(settings.get("sfx"))
-    for d in ("plan", "stills", "raw"):
+    try:
+        takes = max(1, min(3, int(settings.get("takes") or 1)))      # times each AI shot is animated
+    except (TypeError, ValueError):
+        takes = 1
+    only_stills = (os.environ.get("STUDIO_STOP") or "").strip() == "stills"     # storyboard first
+    takes_dir = os.path.join(results, "raw", "takes")
+    for d in ("plan", "stills", "raw", os.path.join("raw", "takes")):
         os.makedirs(os.path.join(results, d), exist_ok=True)
+    told = {"judge": False}
+
+    def extra_keys(stem, shot):
+        """The steps of a shot's extra takes and of choosing between them."""
+        if takes < 2 or shot.get("kind", "ai") != "ai":
+            return []
+        return [f"take/{stem}/{t}" for t in range(1, takes)] + [f"pick/{stem}"]
 
     def remember(key, value):
         made.set(key, value)
@@ -408,7 +490,8 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
         return None
 
     total_shots = sum(int(s.get("shots") or 1) for s in scenes)
-    units = [len(scenes) + 1 + total_shots * 3 + (len(scenes) if want_sfx else 0)]
+    units = [len(scenes) + 1 + total_shots] if only_stills else \
+        [len(scenes) + 1 + total_shots * (3 + (takes if takes > 1 else 0)) + (len(scenes) if want_sfx else 0)]
     expected = []       # (step, stage, size) for every piece of work, known once the shots are planned
 
     def left():
@@ -423,6 +506,8 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
 
     def step(key, text=None):
         """A piece is finished (or skipped). Counted once for the whole team, whoever reports it."""
+        if only_stills and key.split("/")[0] not in ("bible", "plan", "still"):
+            return                      # a storyboard run counts (and makes) only the plan and the stills
         new, n = team.step(key)
         if new and text:
             log(f"Step {min(n, units[0])}/{units[0]}: {text}")
@@ -460,6 +545,8 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
     log(f"Best quality: {len(scenes)} scene(s), {total_shots} shot(s), "
         f"{'4-step' if fast else 'full 20-step'} Wan 2.2, {target[0]}x{target[1]}"
         f"{', sound effects' if want_sfx else ''}"
+        f"{f', {takes} takes per shot (the best is kept)' if takes > 1 else ''}"
+        f"{' - STORYBOARD FIRST: only the pictures are drawn now' if only_stills else ''}"
         f"{f' - sharing the work between up to {team.size} GPUs (this is {team.me})' if team.size > 1 else ''}")
     progress("starting")
 
@@ -617,8 +704,12 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
                 sizes = (("still", 0), ("raw", 0), ("final", 0))
             for part, (stage, size) in zip(("still", "raw", "final"), sizes):
                 expected.append((f"{part}/{stem}", stage, size))
+            for k_ in extra_keys(stem, shot):
+                expected.append((k_, "pick" if k_.startswith("pick/") else "raw", 1))
         if want_sfx:
             expected.append((f"sfx/scene_{i:03d}_sfx", "sfx", 1))
+    if only_stills:
+        expected[:] = [e for e in expected if e[0].split("/")[0] in ("bible", "plan", "still")]
     units[0] = len(expected)
     progress("shots planned")
 
@@ -720,8 +811,16 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
                 step(k_s, f"scene {i + 1}: presenter picture ready" if kind == "presenter"
                      else f"scene {i + 1} shot {j + 1}: still drawn")
 
+        if only_stills:          # storyboard first: nothing is animated until you've seen the pictures
+            if not waiting:
+                break
+            if not worked:
+                time.sleep(10)
+            continue
+
         # 3. Motion ------------------------------------------------------------
         raws = {}
+        cands = {}           # shots animated more than once: stem -> ({take: (file, hash)}, shot, scene, shot no.)
         for s in scenes:
             i = s["index"]
             for j, shot in enumerate(plans[i]["shots"]):
@@ -730,12 +829,12 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
                 if stem not in stills:
                     if team.is_failed(k_s):             # no still, so no clip
                         step(k_r, f"scene {i + 1} shot {j + 1}: skipped (no still)")
+                        for k_ in extra_keys(stem, shot):
+                            step(k_)
                         step(k_f)
                     continue
                 still, hs = stills[stem]
-                presenter_shot = shot.get("kind") == "presenter"
-                chunks = 1
-                if presenter_shot:
+                if shot.get("kind") == "presenter":
                     audio = os.path.join(HERE, "audio", f"scene_{i:03d}.wav")
                     if not os.path.isfile(audio):
                         if not team.stepped(k_r):
@@ -748,27 +847,23 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
                     secs, chunks = _chunks(i)
                     hv = _h(hs, _file_hash(audio), "s2v", M["s2v_unet"], S2V_W, S2V_H, chunks,
                             S2V_STEPS[bool(fast)], int(shot.get("take") or 0))
-                else:
-                    motion = f"{shot.get('motion', '')} {shot['image'][:400]}".strip()
-                    hv = _h(hs, motion, fast, M["i2v_high"])
 
-                def have(hv=hv, stem=stem, k_r=k_r):
-                    f_ = find(raw_dir, stem, R.VIDEO_EXTS)
-                    return f_ if fresh(k_r, hv, f_) else None
-                who = mine(k_r, have)
-                if who == "busy":
-                    waiting += 1
-                    continue
-                if who == "failed":
-                    step(k_r)
-                    step(k_f)
-                    continue
-                if who == "mine":
-                    worked = True
-                    t0 = time.time()
-                    path, err = None, None
-                    try:
-                        if presenter_shot:
+                    def have(hv=hv, stem=stem, k_r=k_r):
+                        f_ = find(raw_dir, stem, R.VIDEO_EXTS)
+                        return f_ if fresh(k_r, hv, f_) else None
+                    who = mine(k_r, have)
+                    if who == "busy":
+                        waiting += 1
+                        continue
+                    if who == "failed":
+                        step(k_r)
+                        step(k_f)
+                        continue
+                    if who == "mine":
+                        worked = True
+                        t0 = time.time()
+                        path, err = None, None
+                        try:
                             doing(f"presenter speaking scene {i + 1} ({secs:.0f} s of narration, {chunks} piece(s))")
                             out, err = R.run_prompt(server, s2v_graph(R.upload(server, still), R.upload(server, audio),
                                                                       PRESENTER_MOTION, _seed("s2v", hv), chunks,
@@ -776,36 +871,141 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
                                                     max(timeout, chunks * 45 * 60))   # long scenes take hours
                             if out:
                                 path = R.fetch_output(server, out, os.path.join(raw_dir, stem), R.VIDEO_EXTS)
-                        else:
-                            doing(f"animating scene {i + 1} shot {j + 1}")
+                        except Exception as e:  # noqa: BLE001
+                            err = str(e)
+                        if not path:
+                            log(f"Scene {i} shot {j + 1}: the presenter FAILED - {err or 'no video saved'}")
+                            team.fail(k_r, i)
+                            team.release(k_r)
+                            step(k_r, f"scene {i + 1} shot {j + 1}: animation failed")
+                            step(k_f)
+                            continue
+                        remember(k_r, hv)
+                        team.timed("s2v", (time.time() - t0) / chunks)
+                        team.release(k_r)
+                        log(f"Scene {i} shot {j + 1}: presenter made in {time.time() - t0:.0f} s")
+                    raws[stem] = (have(), hv, chunks * S2V_CHUNK / float(VID_FRAMES))
+                    step(k_r, f"scene {i + 1}: presenter speaking")
+                    continue
+
+                # An AI shot: animated once, or `takes` times with different seeds (the best one is kept below).
+                # Take 1 is the same clip a one-take video gets, so adding takes later redoes nothing.
+                motion = f"{shot.get('motion', '')} {shot['image'][:400]}".strip()
+                hv = _h(hs, motion, fast, M["i2v_high"])
+                got, pending = {}, False
+                for t in range(takes):
+                    key = k_r if t == 0 else f"take/{stem}/{t}"
+                    ht = hv if t == 0 else _h(hv, "take", t)
+                    folder_, name_ = (raw_dir, stem) if t == 0 else (takes_dir, f"{stem}_t{t}")
+                    which = f" (take {t + 1} of {takes})" if takes > 1 else ""
+
+                    def have(ht=ht, key=key, folder_=folder_, name_=name_):
+                        f_ = find(folder_, name_, R.VIDEO_EXTS)
+                        return f_ if fresh(key, ht, f_) else None
+                    who = mine(key, have)
+                    if who == "busy":
+                        waiting += 1
+                        pending = True
+                        continue
+                    if who == "failed":
+                        step(key)
+                        continue
+                    if who == "mine":
+                        worked = True
+                        t0 = time.time()
+                        path, err = None, None
+                        try:
+                            doing(f"animating scene {i + 1} shot {j + 1}{which}")
                             name = R.upload(server, still)
+                            seed = _seed("vid", hv) if t == 0 else _seed("vid", hv, "take", t)
                             for save in ("mp4", "webm"):
-                                out, err = R.run_prompt(server, i2v_graph(name, motion, _seed("vid", hv), fast,
-                                                                          f"studio_q/{stem}", save), timeout)
+                                out, err = R.run_prompt(server, i2v_graph(name, motion, seed, fast,
+                                                                          f"studio_q/{name_}", save), timeout)
                                 if out:
-                                    path = R.fetch_output(server, out, os.path.join(raw_dir, stem), R.VIDEO_EXTS)
+                                    path = R.fetch_output(server, out, os.path.join(folder_, name_), R.VIDEO_EXTS)
                                     break
                                 if save == "mp4" and not any(k in (err or "")
                                                              for k in ("SaveVideo", "CreateVideo", "format")):
                                     break
-                    except Exception as e:  # noqa: BLE001
-                        err = str(e)
-                    if not path:
-                        log(f"Scene {i} shot {j + 1}: {'the presenter' if presenter_shot else 'animation'} FAILED - "
-                            f"{err or 'no video saved'}")
-                        team.fail(k_r, i)
-                        team.release(k_r)
-                        step(k_r, f"scene {i + 1} shot {j + 1}: animation failed")
-                        step(k_f)
-                        continue
-                    remember(k_r, hv)
-                    team.timed("s2v" if presenter_shot else "raw", (time.time() - t0) / chunks)
-                    team.release(k_r)
-                    log(f"Scene {i} shot {j + 1}: {'presenter made' if presenter_shot else 'animated'} "
-                        f"in {time.time() - t0:.0f} s")
-                raws[stem] = (have(), hv, chunks * S2V_CHUNK / float(VID_FRAMES) if presenter_shot else 1.0)
-                step(k_r, f"scene {i + 1}: presenter speaking" if presenter_shot
-                     else f"scene {i + 1} shot {j + 1}: animated")
+                        except Exception as e:  # noqa: BLE001
+                            err = str(e)
+                        if not path:
+                            log(f"Scene {i} shot {j + 1}: animation{which} FAILED - {err or 'no video saved'}")
+                            team.fail(key, i if takes == 1 else None)
+                            team.release(key)
+                            step(key, f"scene {i + 1} shot {j + 1}: animation{which} failed")
+                            continue
+                        remember(key, ht)
+                        team.timed("raw", time.time() - t0)
+                        team.release(key)
+                        log(f"Scene {i} shot {j + 1}: animated{which} in {time.time() - t0:.0f} s")
+                    got[t] = (have(), ht)
+                    step(key, f"scene {i + 1} shot {j + 1}: animated{which}")
+                if pending:              # another GPU is still on one of its takes: look again next round
+                    continue
+                got = {t: v for t, v in got.items() if v[0]}
+                if not got:
+                    if takes > 1:
+                        team.fail(f"pick/{stem}", i)        # every take failed: the scene has no clip
+                        step(f"pick/{stem}")
+                    step(k_f)
+                elif takes == 1:
+                    raws[stem] = (got[0][0], hv, 1.0)
+                else:
+                    cands[stem] = (got, shot, i, j)
+
+        # 3b. Best take ----------------------------------------------------------
+        # The planner model looks at frames of every take and marks them; the best one goes on to be upscaled.
+        for stem, (got, shot, i, j) in sorted(cands.items()):
+            k_p = f"pick/{stem}"
+            pick_path = os.path.join(takes_dir, stem + ".pick.json")
+            hp_ = _h(JUDGE_VERSION, M["llm"], *[f"{t}:{h}" for t, (_, h) in sorted(got.items())])
+
+            def have(hp_=hp_, k_p=k_p, pick_path=pick_path):
+                return pick_path if fresh(k_p, hp_, pick_path) else None
+            who = mine(k_p, have)
+            if who == "busy":
+                waiting += 1
+                continue
+            if who == "mine":
+                worked = True
+                t0 = time.time()
+                marks = {}
+                if len(got) > 1:
+                    doing(f"choosing the best take of scene {i + 1} shot {j + 1}")
+                    for t, (path, ht) in sorted(got.items()):
+                        try:
+                            out, err = R.run_prompt(server, judge_graph(R.upload(server, path),
+                                                                        shot.get("subject") or shot.get("image", "")[:200],
+                                                                        _seed("judge", ht)), timeout)
+                            marks[t] = _judge_marks(_json_from(R.output_text(out) if out else ""))
+                        except Exception as e:  # noqa: BLE001
+                            err, marks[t] = str(e), None
+                        if marks[t] is None and not told["judge"]:
+                            log(f"Note: a take couldn't be judged ({err or 'no clear answer'}) - "
+                                f"takes without a mark only win if no other take has one")
+                            told["judge"] = True
+                scored = {t: m["total"] for t, m in marks.items() if m}
+                best = max(sorted(scored), key=lambda t: scored[t]) if scored else min(got)
+                tmp = pick_path + f".{os.getpid()}.part"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump({"take": best, "takes": sorted(got), "marks": {str(t): m for t, m in marks.items()}}, f)
+                os.replace(tmp, pick_path)
+                remember(k_p, hp_)
+                if len(got) > 1:
+                    team.timed("pick", time.time() - t0)
+                    log(f"Scene {i} shot {j + 1}: kept take {best + 1} of {takes} (marks: "
+                        + ", ".join(f"take {t + 1} = {scored[t] if t in scored else 'none'}" for t in sorted(got)) + ")")
+                team.release(k_p)
+            try:
+                with open(pick_path, encoding="utf-8") as f:
+                    best = int(json.load(f).get("take"))
+            except (OSError, ValueError, TypeError):
+                best = min(got)
+            if best not in got:
+                best = min(got)
+            raws[stem] = (got[best][0], got[best][1], 1.0)
+            step(k_p, f"scene {i + 1} shot {j + 1}: best take kept (take {best + 1} of {takes})")
 
         # 4. Enhance -----------------------------------------------------------
         for stem, (raw, hv, size) in sorted(raws.items()):
@@ -911,6 +1111,36 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
                 told_waiting = True
             time.sleep(10)
 
+    prompts = {f"scene_{i:03d}": plans[i] for i in plans}
+    with open(os.path.join(results, "plan", f".prompts.{os.getpid()}.part"), "w", encoding="utf-8") as f:
+        json.dump({"bible": bible, "scenes": prompts}, f, indent=1, ensure_ascii=False)
+    os.replace(os.path.join(results, "plan", f".prompts.{os.getpid()}.part"), os.path.join(results, "plan", "prompts.json"))
+
+    if only_stills:
+        # The storyboard: the plan and this plan's stills, for Studio to show. One GPU packs it.
+        spath = os.path.join(HERE, "studio_storyboard.zip")
+        wanted = {f"scene_{i:03d}_s{j}" for i in plans for j, x in enumerate(plans[i]["shots"])} | {"presenter"}
+        drawn = [f_ for f_ in sorted(os.listdir(stills_dir))
+                 if os.path.splitext(f_)[0] in wanted and f_.lower().endswith(IMG_EXTS)]
+        while not os.path.isfile(spath):
+            if not team.claim("storyboard"):
+                time.sleep(5)
+                continue
+            with zipfile.ZipFile(spath + ".part", "w", zipfile.ZIP_STORED) as z:
+                for f_ in drawn:
+                    z.write(os.path.join(stills_dir, f_), f"stills/{f_}")
+                for f_ in sorted(os.listdir(os.path.join(results, "plan"))):
+                    if f_.endswith(".json"):
+                        z.write(os.path.join(results, "plan", f_), f"plan/{f_}")
+                z.writestr("studio_job.json", json.dumps({"project": settings.get("project"),
+                                                           "pack_id": settings.get("pack_id"), "mode": "storyboard",
+                                                           "failed": team.failed_scenes()}))
+            os.replace(spath + ".part", spath)
+            log(f"Storyboard ready in {(time.time() - t_all) / 60:.1f} min: {len(drawn)} picture(s). "
+                f"Nothing is animated until you approve it in Studio.")
+        team.report(units[0], 0, "storyboard ready")
+        return 0
+
     # Pack (by one GPU; the others wait until the file is there) ---------------------
     failed = team.failed_scenes()
     pc_shots = sum(1 for pl in plans.values() for x in pl["shots"]
@@ -921,9 +1151,17 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
         if not team.claim("pack"):
             time.sleep(5)
             continue
-        prompts = {f"scene_{i:03d}": plans[i] for i in plans}
-        with open(os.path.join(results, "plan", "prompts.json"), "w", encoding="utf-8") as f:
-            json.dump({"bible": bible, "scenes": prompts}, f, indent=1, ensure_ascii=False)
+        if takes > 1:           # which take of each shot was kept, and the marks (for the curious)
+            kept = {}
+            for f_ in sorted(os.listdir(takes_dir)):
+                if f_.endswith(".pick.json"):
+                    try:
+                        with open(os.path.join(takes_dir, f_), encoding="utf-8") as f:
+                            kept[f_[:-len(".pick.json")]] = json.load(f)
+                    except (OSError, ValueError):
+                        pass
+            with open(os.path.join(results, "plan", "takes.json"), "w", encoding="utf-8") as f:
+                json.dump(kept, f, indent=1)
         with zipfile.ZipFile(zpath + ".part", "w", zipfile.ZIP_STORED) as z:
             for f_ in sorted(os.listdir(results)):
                 full = os.path.join(results, f_)
@@ -942,8 +1180,7 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
         packed = True
     team.report(units[0], 0, "all clips made")
     if packed:
-        made_n = sum(1 for key, stage, size in expected if key.startswith("raw/") and size
-                     and not team.is_failed(key) and not team.is_failed("still/" + key[4:]))
+        made_n = sum(1 for v in raws.values() if v[0])
         log(f"Done in {(time.time() - t_all) / 60:.1f} min. "
             f"{made_n} of {sum(1 for key, stage, size in expected if key.startswith('raw/') and size)} AI shot(s) made{', some failed' if failed else ''}"
             f"{f' ({pc_shots} diagram/stock shot(s) are made on your PC)' if pc_shots else ''}.")

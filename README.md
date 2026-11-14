@@ -47,6 +47,36 @@ many and says so in the log. While a video runs, the queue and the phone show
 once the shots are planned, begins from typical times and corrects itself as
 pieces finish, so expect it to move in the first minutes.
 
+**Show me the storyboard first** (Best quality, in the Cluster box). The
+cluster plans the shots and draws every picture, then stops and frees its
+GPUs. The video shows **Your turn** in the queue (and on the phone, with a
+notification from the app). Press **Look at the storyboard**: you see every
+scene with its pictures, and clicking one shows it large. For any picture you
+don't like, change its description or press **Re-roll** for another version.
+Then either:
+- **Draw the changed pictures again**: only those are redrawn (a few minutes
+  each, once a GPU is free) and the storyboard comes back for another look; or
+- **Approve - animate it**: the video goes back to the cluster and the slow
+  part starts. Pictures you changed but didn't have redrawn are drawn then,
+  without you seeing them first.
+
+Nothing is animated until you approve, so a bad picture costs minutes, not
+the half hour or more its animation takes. Each round waits for a free GPU
+again. Approving is done in Studio on the PC; the phone page only shows that
+the video is waiting for you.
+
+**Takes per shot** (Best quality, in the Cluster box: 1, 2 or 3). With 2 or 3,
+every AI shot is animated that many times from the same picture. The planner
+model then looks at four frames of each take, marks it for the usual AI faults
+(warped faces and hands, melting or merging objects, a scene that falls
+apart), and only the best take is upscaled and used. The log shows the marks
+("kept take 2 of 3"). Animating takes 2 or 3 times as long, so pair it with
+more GPUs: the takes are made side by side. Presenter shots, diagrams and
+stock footage are made once. The checker is a small AI model looking at a few
+frames: it catches obvious faults, not every subtle one. If it can't judge a
+shot, take 1 is used. Take 1 is the same clip a one-take video gets, so
+turning takes on for a video you already made only adds the extra takes.
+
 **Cluster queue.** Each go adds the video to the **Cluster queue** panel on the
 Generate page and sends it to Slurm as its own job, with the job number shown.
 Load the next script and press go again to stack more videos. Slurm runs them

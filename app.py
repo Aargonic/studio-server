@@ -449,6 +449,7 @@ def phone_status() -> dict:
         on_gpu = it["state"] in ("running", "queued") and it.get("cluster_tail")
         row = {k: it.get(k) for k in ("id", "title", "state", "progress", "detail", "error", "job_id",
                                       "partition", "scenes", "shots", "quality", "added", "started", "gpus", "gpus_running", "eta",
+                                      "stage", "takes",
                                       "submitted", "running_since", "updated", "continues")}
         row["tail"] = [l[:200] for l in ((it.get("cluster_tail") if on_gpu else it.get("log")) or [])[-12:]]
         row["final"] = os.path.basename(it["final"]) if it.get("final") else None
@@ -547,11 +548,17 @@ def api_shots(body):
     for sc in out:
         for sh in sc["shots"]:
             sh["thumb"] = file_url(sh["thumb"]) if sh.get("thumb") else None
+            sh["still"] = file_url(sh["still"]) if sh.get("still") else None
             if sh.get("file"):
                 sh["file_name"] = os.path.basename(sh["file"])
     todo = shot_edits.needs_cluster(project_dir)
     final = os.path.join(project_dir, "output", "final_video.mp4")
+    with cluster_queue.LOCK:        # is this video waiting for its storyboard to be approved?
+        rev = next((x for x in cluster_queue._load()
+                    if x["project_id"] == body["project_id"] and x["state"] == "review"), None)
     return {"project_id": body["project_id"], "scenes": out, "cluster_shots": len(todo),
+            "review": {"id": rev["id"], "redraw": len(shot_edits.stills_to_redraw(project_dir)),
+                       "takes": rev.get("takes") or 1, "gpus": rev.get("gpus") or 1} if rev else None,
             "edited_scenes": len(shot_edits.load_edits(project_dir)),
             "has_opts": _last_opts(body["project_id"]) is not None,
             "final": file_url(final) if os.path.isfile(final) else None,
@@ -600,6 +607,7 @@ def api_shots_apply(body):
         if not cluster.state()["connected"]:
             raise UserError("Some changed shots need the cluster. Connect Studio to the cluster first.")
         title = re.sub(r"_\d{8}-\d{6}$", "", project_id).replace("_", " ")
+        opts["storyboard"] = False       # you've just looked at these shots: make them straight away
         try:
             it = cluster_queue.add(project_id, project_dir, f"{title}: edited shots", opts)
         except ValueError as e:
@@ -620,6 +628,8 @@ def api_cluster_queue_action(body):
             cluster_queue.cancel(iid)
         elif action == "retry":
             cluster_queue.retry(iid)
+        elif action in ("approve", "redraw"):
+            cluster_queue.review(iid, action == "approve")
         elif action == "remove":
             cluster_queue.remove(iid)
         elif action == "clear":
@@ -1523,6 +1533,8 @@ def api_generate(body):
             else "off",
             "presenter_look": str(body.get("presenter_look") or "").strip()[:700],
             "gpus": max(1, min(cluster.MAX_GPUS, int(body.get("gpus") or 1))),
+            "takes": max(1, min(3, int(body.get("takes") or 1))) if quality == "best" else 1,
+            "storyboard": bool(body.get("storyboard")) and quality == "best",
             "sfx": sfx_level != "off", "sfx_level": sfx_level,
             "pixabay_key": (body.get("pixabay_key") or "").strip()}
     if auto_cluster:

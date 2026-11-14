@@ -893,3 +893,7 @@ button.pill:hover { border-color: var(--line-strong); color: var(--text); }
 .cl-node.on { color: var(--text, #eceaff); font-weight: 600; }
 .cl-node-foot { margin-top: 2px; opacity: 0.85; }
 .cl-node-foot a { color: inherit; text-decoration: underline; }
+
+/* ================================================== storyboard first == */
+.cq-state.review { color: #2a1c00; background: #ffc857; }
+.se-big { display: block; width: 100%; border-radius: 12px; margin: 4px 0 12px; cursor: zoom-in; }

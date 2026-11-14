@@ -202,7 +202,7 @@ def _presenter_audio(project_dir: str, scenes: list, voice: str) -> dict:
 
 def make_quality_pack(project_dir: str, style: str, upscale: str = "best", smooth: bool = True,
                       speed: str = "full", sfx: bool = True, resolution: str = "1080p",
-                      mix: dict = None, presenter: dict = None, voice: str = None) -> dict:
+                      mix: dict = None, presenter: dict = None, voice: str = None, takes: int = 1) -> dict:
     """Job zip for the cluster's "Best quality" pipeline (see server_files/studio_quality.py):
     the scene texts go in, the cluster plans, draws, animates, upscales and adds sound."""
     import math
@@ -233,6 +233,8 @@ def make_quality_pack(project_dir: str, style: str, upscale: str = "best", smoot
                 "style": style, "style_text": style_text, "speed": speed, "upscale": upscale,
                 "smooth": bool(smooth), "sfx": bool(sfx), "resolution": resolution,
                 "clip_frames": 81, "fps": 16, "scenes": scenes}
+    if int(takes or 1) > 1:             # each AI shot animated 2 or 3 times, the best one kept
+        settings["takes"] = max(1, min(3, int(takes)))
     if mix and any(mix.values()):       # diagrams / stock shots allowed (left out otherwise: same job as before)
         settings["mix"] = {k: bool(v) for k, v in mix.items()}
     import shot_edits
@@ -483,6 +485,37 @@ def import_results(project_dir: str, zip_path: str, signature: str = None) -> di
     return {"imported": len([i for i in clips if i < n_scenes]), "scenes": n_scenes,
             "shots": sum(len(v) for k, v in clips.items() if k < n_scenes), "sfx": len(sfx),
             "ready": len(have), "missing": [i + 1 for i in missing], "note": note}
+
+
+def import_storyboard(project_dir: str, zip_path: str) -> dict:
+    """Put the cluster's shot plan and stills (studio_storyboard.zip) into the project's server folder, where
+    the shot editor reads them. Files that are already the same are left alone (their thumbnails stay)."""
+    import zlib
+    try:
+        z = zipfile.ZipFile(zip_path)
+    except zipfile.BadZipFile:
+        raise ValueError("The storyboard download is damaged.")
+    stills = new = 0
+    with z:
+        meta = json.loads(z.read("studio_job.json") or b"{}") if "studio_job.json" in z.namelist() else {}
+        if meta.get("project") and meta["project"] != os.path.basename(project_dir.rstrip("/\\")):
+            raise ValueError(f"This storyboard is for a different project ({meta['project']}).")
+        for info in z.infolist():
+            n = info.filename
+            if not n.startswith(("stills/", "plan/")) or n.endswith("/") or ".." in n:
+                continue
+            dest = os.path.join(server_dir(project_dir), n.replace("/", os.sep))
+            stills += n.startswith("stills/")
+            if os.path.isfile(dest) and os.path.getsize(dest) == info.file_size:
+                with open(dest, "rb") as f:
+                    if zlib.crc32(f.read()) == info.CRC:
+                        continue
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with z.open(n) as src, open(dest + ".part", "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            os.replace(dest + ".part", dest)
+            new += n.startswith("stills/")
+    return {"stills": stills, "new": new, "failed": meta.get("failed") or []}
 
 
 def clips_ready(project_dir: str) -> dict:

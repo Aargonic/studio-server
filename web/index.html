@@ -321,6 +321,15 @@
                       </div>
                       <label class="toggle full-row" id="cl-mix-row"><span class="tl">Mix in diagrams and stock footage<small id="cl-mix-hint"></small></span>
                         <input type="checkbox" id="cl-mix" checked><span class="sw"></span></label>
+                      <label class="toggle full-row" id="cl-story-row"><span class="tl">Show me the storyboard first<small>The pictures are drawn first (the quick part) and Studio stops there. You look through them, change any you don't like, then approve - only then does the slow animating start.</small></span>
+                        <input type="checkbox" id="cl-storyboard"><span class="sw"></span></label>
+                      <div id="cl-takes-row">
+                        <label class="field"><span>Takes per shot</span><select class="input" id="cl-takes">
+                          <option value="1">1 - animate each shot once</option>
+                          <option value="2">2 - animate each shot twice, keep the better one</option>
+                          <option value="3">3 - animate each shot three times, keep the best</option></select>
+                          <span class="hint">With 2 or 3, an AI checker looks at every take and keeps the one with the fewest faults (warped faces, hands, melting objects). Animating takes 2 or 3 times as long - use more GPUs to make up for it.</span></label>
+                      </div>
                       <div id="cl-presenter-row">
                         <label class="field"><span>Presenter</span><select class="input" id="cl-presenter">
                           <option value="off">No presenter</option>
@@ -726,6 +735,7 @@ bash run_server.sh</pre>
         <p class="muted small" id="se-sub">Click a shot to change it. Only the shots you change are made again.</p>
       </div>
       <div class="btn-row" style="margin:0">
+        <button class="btn primary" id="se-redraw" type="button" hidden>Draw the changed pictures again</button>
         <button class="btn primary" id="se-apply" type="button">Apply changes</button>
         <a class="btn ghost" id="se-watch" target="_blank" hidden>Watch video</a>
         <button class="btn ghost" id="se-close" type="button">Close</button>
@@ -737,6 +747,7 @@ bash run_server.sh</pre>
         <p class="empty-note" id="se-none">Pick a shot on the left to change it.</p>
         <div id="se-form" hidden>
           <p class="eyebrow" id="se-which"></p>
+          <a id="se-big-a" target="_blank" title="Open the picture full size" hidden><img class="se-big" id="se-big" alt=""></a>
           <div class="segmented se-kind" id="se-kind" role="radiogroup" aria-label="Shot type">
             <button data-k="ai" type="button">AI</button><button data-k="diagram" type="button">Diagram</button>
             <button data-k="stock" type="button">Stock</button><button data-k="own" type="button">My clip</button>

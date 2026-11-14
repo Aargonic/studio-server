@@ -86,7 +86,10 @@ def thumbnail(project_dir, i: int, j: int) -> str | None:
     clip = _find(media, stem, VIDEO_EXTS)
     out_dir = os.path.join(_server(project_dir), "thumbs")
     out = os.path.join(out_dir, stem + ".jpg")
-    src = clip or _find(os.path.join(_server(project_dir), "stills"), stem, IMAGE_EXTS)
+    still = _find(os.path.join(_server(project_dir), "stills"), stem, IMAGE_EXTS)
+    if clip and still and os.path.getmtime(still) > os.path.getmtime(clip):
+        clip = None             # the still was drawn again since that clip was made: show the new picture
+    src = clip or still
     if not src:
         return None
     if os.path.isfile(out) and os.path.getmtime(out) >= os.path.getmtime(src):
@@ -114,7 +117,9 @@ def overview(project_dir, scene_texts: list) -> list:
             b = base[j] if j < len(base) else {}
             changed = str(i) in edits and sh != b
             shots.append({**sh, "index": j, "kind": sh.get("kind", "ai"), "changed": changed,
-                          "thumb": thumbnail(project_dir, i, j)})
+                          "thumb": thumbnail(project_dir, i, j),
+                          "still": _find(os.path.join(_server(project_dir), "stills"), f"scene_{i:03d}_s{j}",
+                                         IMAGE_EXTS)})
         out.append({"index": i, "text": text, "shots": shots, "edited": str(i) in edits})
     return out
 
@@ -223,6 +228,23 @@ def needs_cluster(project_dir) -> list:
             stem = f"scene_{i:03d}_s{j}"
             if _ai_key(sh) != _ai_key(b) or stem in pc_made or not os.path.isfile(
                     os.path.join(project_dir, "media", stem + ".mp4")):
+                out.append((i, j))
+    return out
+
+
+def stills_to_redraw(project_dir) -> list:
+    """While looking at a storyboard: the shots whose picture you changed (new description or "another
+    version"), so the cluster has to draw them again: [(scene, shot)]."""
+    out = []
+    for key, edit in load_edits(project_dir).items():
+        i = int(key)
+        base = cluster_plan(project_dir, i).get("shots") or []
+        for j, sh in enumerate(edit.get("shots") or []):
+            if sh.get("kind", "ai") != "ai":
+                continue
+            b = base[j] if j < len(base) else {}
+            if b.get("kind", "ai") != "ai" or sh.get("image", "").strip() != b.get("image", "").strip() \
+                    or int(sh.get("take") or 0) != int(b.get("take") or 0):
                 out.append((i, j))
     return out
 

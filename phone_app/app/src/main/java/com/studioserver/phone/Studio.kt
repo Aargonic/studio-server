@@ -136,6 +136,9 @@ object Studio {
             when (state) {
                 "done" -> notify(ctx, id, "Video ready", title)
                 "failed" -> notify(ctx, id, "Video failed", "$title: ${it.optString("detail")}")
+                "review" -> notify(ctx, id, "Storyboard ready",
+                    "$title: the pictures are drawn. Look at them in Studio on your PC and approve - " +
+                        "nothing is animated until you do.")
                 "running" -> if (before in listOf("new", "sending", "queued")) {
                     val gpus = it.optInt("gpus", 1)
                     notify(ctx, id, if (gpus > 1) "On the GPUs" else "On the GPU",
