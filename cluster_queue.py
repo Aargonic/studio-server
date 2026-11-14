@@ -283,6 +283,7 @@ def _sender():
             cluster.cancel(ids)
             continue
         _update(iid, state="queued", job_id=job_id, job_ids=ids, gpus=len(ids), gpus_running=0, eta=None,
+                jobs_want=len(ids), run=cluster.RUNS.get(nxt["folder"]), topups=0,
                 detail=(f"Job {job_id} is queued for a GPU" if len(ids) == 1
                         else f"{len(ids)} jobs are queued, one per GPU"),
                 submitted=time.time(), progress=0.0)
@@ -307,8 +308,32 @@ def _progress(log_line: str, scenes: int) -> tuple:
     return 0.0, "Starting ComfyUI on the cluster"
 
 
+MAX_TOPUPS = 6           # times lost GPU jobs of one video are replaced
 MAX_BAD_NODES = 5        # times a video is re-sent because Slurm gave it a node with a broken GPU
 FINISH_BASE, FINISH_PER_SCENE = 90, 25      # rough seconds this PC needs after the clips are back
+
+
+def _bad_node(s: dict) -> bool:
+    """The job stopped because of the node Slurm gave it (broken GPU, or ComfyUI not installed there)."""
+    last = s.get("last") or ""
+    return "no working GPU" in last or "doesn't have the ComfyUI module" in last
+
+
+def _top_up(x: dict, st: dict):
+    """A video on several GPUs lost job(s) to nodes that couldn't work: send replacements, so it gets
+    back to the number of GPUs asked for. (The bad nodes are left out from now on.)"""
+    want = int(x.get("jobs_want") or 0)
+    alive = st["alive_ids"]
+    if not (st["bad_ids"] and x.get("run") and 0 < len(alive) < want and x.get("topups", 0) < MAX_TOPUPS):
+        return
+    try:
+        new = cluster.submit_more(x["folder"], x["partition"], want - len(alive), _gpus(x.get("opts")), x["run"])
+    except cluster.ClusterError:
+        return
+    ids = alive + new
+    _log(x["id"], f"[Cluster] {len(st['bad_ids'])} job(s) landed on a node that couldn't run it - "
+                  f"sent {len(new)} more to other nodes ({', '.join(new) or 'none accepted'})")
+    _update(x["id"], job_ids=ids, job_id=ids[0], gpus=len(ids), topups=x.get("topups", 0) + 1)
 
 
 def _team_state(x: dict, states: dict):
@@ -326,7 +351,10 @@ def _team_state(x: dict, states: dict):
     # The state that explains a video that stopped: time limit first (it gets sent again)
     out["state"] = next((s["state"] for s in ended if s["state"].startswith("TIMEOUT")),
                         ended[-1]["state"] if ended else (running or [w for _, w in waiting])[0]["state"])
-    out["bad_node"] = any("no working GPU" in (s.get("last") or "") for s in ended)
+    bad = [j for j, s in sts if not s["active"] and _bad_node(s)]
+    out["bad_node"] = bool(bad)
+    out["bad_ids"] = bad
+    out["alive_ids"] = [j for j, s in sts if s["active"]]
     lasts = [s.get("last", "") for s in running + ended if s.get("last")]
     out["last"] = max(lasts, key=lambda l: l[:10]) if lasts else ""
     lines = [l for s in running for l in s.get("tail", [])]
@@ -373,6 +401,7 @@ def _watcher():
                     if st["waiting_ids"]:        # GPUs that never got a turn: nothing left for them to do
                         cluster.cancel(st["waiting_ids"])
                 elif st["active"]:
+                    _top_up(x, st)
                     if not st["running"]:
                         why = f" ({st['reason']})" if st.get("reason") and st["reason"] != "None" else ""
                         _update(x["id"], state="queued", gpus_running=0, eta=None,

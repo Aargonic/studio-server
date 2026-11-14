@@ -309,6 +309,15 @@ def remote_folder(folder: str) -> str:
 
 
 MAX_GPUS = 10
+RUNS = {}       # job folder -> the run name its latest jobs share (STUDIO_RUN), for adding GPUs later
+# Nodes where a Studio job found no working GPU (or no ComfyUI) in the last day: ask Slurm to leave them out
+_EXCLUDE = """bad=$(awk -v now="$(date +%s)" 'now - $1 < 86400 && $2 ~ /^[A-Za-z0-9_-]+$/ {print $2}' ../bad_nodes.txt 2>/dev/null | sort -u | paste -sd, -)
+ex=""
+if [ -n "$bad" ]; then
+  ex="--exclude=$bad"
+  echo "[Cluster] Leaving out node(s) that can't run it: $bad"
+fi
+"""
 
 
 def submit(zip_path: str, folder: str, partition: str, on_line=None) -> str:
@@ -359,15 +368,9 @@ if [[ "$lim" =~ ^[0-9]+$ ]] && (( lim > 0 && jobs > lim )); then
   echo "[Cluster] This cluster lets one person run $lim job(s) at once on {partition}: using $lim GPU job(s) instead of $want"
   jobs=$lim
 fi
-# Nodes where a Studio job found no working GPU in the last day: ask Slurm to leave them out
-bad=$(awk -v now="$(date +%s)" 'now - $1 < 86400 && $2 ~ /^[A-Za-z0-9_-]+$/ {{print $2}}' ../bad_nodes.txt 2>/dev/null | sort -u | paste -sd, -)
-ex=""
-if [ -n "$bad" ]; then
-  ex="--exclude=$bad"
-  echo "[Cluster] Leaving out node(s) whose GPU isn't working: $bad"
-fi
-echo "[Cluster] Submitting to partition {partition} ($jobs GPU job(s))"
+{_EXCLUDE}echo "[Cluster] Submitting to partition {partition} ($jobs GPU job(s))"
 run="r$(date +%s)"
+echo "STUDIO_RUN=$run"
 n=0
 for k in $(seq 1 $jobs); do
   jid=$(sbatch --parsable --partition={partition} $ex --export=ALL,STUDIO_GPUS=$want,STUDIO_RUN=$run studio_job.sbatch) || break
@@ -381,7 +384,26 @@ done
     if code != 0 or not ids:
         why = re.search(r"STUDIO_FAIL: (.*)", out)
         raise ClusterError("Submitting the job failed: " + (why.group(1) if why else _last(out)))
+    m = re.search(r"STUDIO_RUN=(r\d+)", out)
+    RUNS[folder] = m.group(1) if m else None
     return ids
+
+
+def submit_more(folder: str, partition: str, count: int, gpus: int, run: str) -> list:
+    """Adds GPU jobs to a video that is already running (same job folder, same run name, so they join the
+    others) - used to replace jobs that landed on a node that couldn't work. Returns the new job ids."""
+    count, gpus = max(1, min(MAX_GPUS, int(count))), max(1, min(MAX_GPUS, int(gpus)))
+    if not re.fullmatch(r"[A-Za-z0-9_\-.]+", folder) or not re.fullmatch(r"[A-Za-z0-9_\-]+", partition) \
+            or not re.fullmatch(r"r\d+", str(run or "")):
+        raise ClusterError("Bad job name, partition or run.")
+    script = f"""cd ~/{REMOTE_BASE}/{folder} || exit 1
+{_EXCLUDE}for k in $(seq 1 {count}); do
+  jid=$(sbatch --parsable --partition={partition} $ex --export=ALL,STUDIO_GPUS={gpus},STUDIO_RUN={run} studio_job.sbatch) || break
+  echo "STUDIO_JOB=${{jid%%;*}}"
+done
+"""
+    code, out = transport().run(script, timeout=120)
+    return re.findall(r"STUDIO_JOB=(\d+)", out)
 
 
 def status(job_id: str, folder: str) -> dict:

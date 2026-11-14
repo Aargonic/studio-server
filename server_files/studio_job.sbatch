@@ -39,6 +39,8 @@ if ! type module >/dev/null 2>&1; then
   exit 1
 fi
 module load "$COMFY_MODULE" || {
+  # Remember the node for a day, so Studio's next jobs ask Slurm not to use it (see cluster.py)
+  echo "$(date +%s) ${SLURMD_NODENAME:-$(hostname -s)}" >> "$(dirname "$WORK")/bad_nodes.txt" 2>/dev/null || true
   echo "ERROR: this node ($(hostname), partition ${SLURM_JOB_PARTITION:-?}) doesn't have the ComfyUI module" \
        "$COMFY_MODULE - use bigbatch, or ask the cluster admins to install ComfyUI on this partition" >&2
   exit 1

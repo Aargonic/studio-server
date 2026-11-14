@@ -58,7 +58,9 @@ as GPUs free up. Studio:
 A failed or cancelled video has a **Try again** button: it goes back to the
 cluster and keeps whatever was already made there. If Slurm hands a job a node
 whose graphics card has dropped out, the job stops at once, notes that node,
-and Studio sends the video again to a different one by itself.
+and Studio sends the video again to a different one by itself. The same goes for a node
+without ComfyUI installed. On a video shared between several GPUs, Studio
+replaces the jobs lost that way, so it gets back to the number you asked for.
 
 The queue is saved, so if you close Studio, the cluster keeps working and
 Studio carries on when you open it again. If a job uses up the cluster's time
