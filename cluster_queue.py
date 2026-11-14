@@ -94,6 +94,18 @@ def _make_pack(project_dir: str, opts: dict) -> dict:
                                  opts.get("upscale", "off"), opts.get("smooth", True))
 
 
+def _ids(it: dict) -> list:
+    """The Slurm job ids of a queue entry (one per GPU)."""
+    return [str(j) for j in (it.get("job_ids") or [it.get("job_id")]) if j]
+
+
+def _gpus(opts: dict) -> int:
+    try:
+        return max(1, min(cluster.MAX_GPUS, int((opts or {}).get("gpus") or 1)))
+    except (TypeError, ValueError):
+        return 1
+
+
 def add(project_id: str, project_dir: str, title: str, opts: dict) -> dict:
     with LOCK:
         items_ = _load()
@@ -105,7 +117,7 @@ def add(project_id: str, project_dir: str, title: str, opts: dict) -> dict:
     it = {"id": uuid.uuid4().hex[:8], "project_id": project_id, "title": title,
           "scenes": info["scenes"], "shots": info.get("shots"), "workflow": info["workflow"],
           "models_total": len(dict.fromkeys(info.get("models") or [])),
-          "quality": opts.get("quality", "standard"), "partition": partition,
+          "quality": opts.get("quality", "standard"), "partition": partition, "gpus": _gpus(opts),
           "folder": info["folder"], "zip": info["zip"], "signature": info["signature"],
           "job_id": None, "state": "waiting" if skip else "new",
           "detail": "Clips already made - waiting to finish here" if skip else "Waiting to upload",
@@ -126,8 +138,8 @@ def cancel(item_id: str) -> dict:
         it = next((x for x in _load() if x["id"] == item_id), None)
     if not it:
         raise ValueError("That video isn't in the queue any more.")
-    if it["state"] in ("queued", "running") and it.get("job_id"):
-        cluster.cancel(it["job_id"])
+    if it["state"] in ("queued", "running") and _ids(it):
+        cluster.cancel(_ids(it))
     if it["state"] == "finishing":
         job = _hooks.get("jobs", {}).get(it.get("finish_job") or "")
         if job is not None and _hooks.get("cancel"):
@@ -237,17 +249,20 @@ def _sender():
             except Exception as e:  # noqa: BLE001 - keep the pack made when it was added
                 _log(iid, f"(couldn't re-pack, sending the original: {e})")
         try:
-            job_id = cluster.submit(nxt["zip"], nxt["folder"], nxt["partition"],
-                                    on_line=lambda l, i=iid: _log(i, l))
+            ids = cluster.submit_jobs(nxt["zip"], nxt["folder"], nxt["partition"],
+                                      on_line=lambda l, i=iid: _log(i, l), gpus=_gpus(nxt.get("opts")))
+            job_id = ids[0]
         except cluster.ClusterError as e:
             _update(iid, state="failed", error=str(e), detail="Couldn't send it to the cluster")
             continue
         with LOCK:
             cur = next((x for x in _load() if x["id"] == iid), {})
         if cur.get("state") == "cancelled":          # cancelled while uploading
-            cluster.cancel(job_id)
+            cluster.cancel(ids)
             continue
-        _update(iid, state="queued", job_id=job_id, detail=f"Job {job_id} is queued for a GPU",
+        _update(iid, state="queued", job_id=job_id, job_ids=ids, gpus=len(ids), gpus_running=0, eta=None,
+                detail=(f"Job {job_id} is queued for a GPU" if len(ids) == 1
+                        else f"{len(ids)} jobs are queued, one per GPU"),
                 submitted=time.time(), progress=0.0)
         _poke.set()
         info = server_pack.pack_info(os.path.join(_hooks["projects"], nxt["project_id"])) or {}
@@ -270,6 +285,44 @@ def _progress(log_line: str, scenes: int) -> tuple:
     return 0.0, "Starting ComfyUI on the cluster"
 
 
+FINISH_BASE, FINISH_PER_SCENE = 90, 25      # rough seconds this PC needs after the clips are back
+
+
+def _team_state(x: dict, states: dict):
+    """One picture of a video that may be running as several Slurm jobs (one per GPU)."""
+    ids = _ids(x)
+    sts = [(j, states[j]) for j in ids if j in states]
+    if not sts:
+        return None
+    running = [s for _, s in sts if s["active"] and s["state"] != "PENDING"]
+    waiting = [(j, s) for j, s in sts if s["active"] and s["state"] == "PENDING"]
+    ended = [s for _, s in sts if not s["active"]]
+    out = {"jobs": len(ids), "running": len(running), "waiting_ids": [j for j, _ in waiting],
+           "active": bool(running or waiting), "results": any(s["results"] for _, s in sts),
+           "reason": waiting[0][1].get("reason") if waiting else "", "eta": None, "p": 0.0, "d": ""}
+    # The state that explains a video that stopped: time limit first (it gets sent again)
+    out["state"] = next((s["state"] for s in ended if s["state"].startswith("TIMEOUT")),
+                        ended[-1]["state"] if ended else (running or [w for _, w in waiting])[0]["state"])
+    lasts = [s.get("last", "") for s in running + ended if s.get("last")]
+    out["last"] = max(lasts, key=lambda l: l[:10]) if lasts else ""
+    lines = [l for s in running for l in s.get("tail", [])]
+    out["tail"] = sorted(lines, key=lambda l: l[:10]) if len(running) > 1 else lines
+    prog = next((s["progress"] for _, s in sts if isinstance(s.get("progress"), dict)), None)
+    if prog and prog.get("total"):
+        out["p"] = max(0.0, min(1.0, float(prog.get("done") or 0) / float(prog["total"])))
+        out["d"] = str(prog.get("text") or "")[:80] or "working"
+        if running and prog.get("gpus"):     # GPUs really working (a job on a broken node is running but idle)
+            out["running"] = max(1, min(len(running), int(prog["gpus"])))
+        now = next((s.get("now") for _, s in sts if s.get("now")), None)
+        if prog.get("eta") is not None and running:
+            age = max(0, (now or prog.get("t") or 0) - (prog.get("t") or 0))
+            left = max(0, float(prog["eta"]) - age)
+            out["eta"] = time.time() + left + FINISH_BASE + FINISH_PER_SCENE * int(x.get("scenes") or 0)
+    else:
+        out["p"], out["d"] = _progress(out["last"], x["scenes"])
+    return out
+
+
 def _watcher():
     """Checks every job on the cluster in one go, downloads finished ones, and
     finishes them on this PC one at a time."""
@@ -277,10 +330,10 @@ def _watcher():
     while True:
         with LOCK:
             items_ = _load()
-        on_cluster = [x for x in items_ if x["state"] in ("queued", "running") and x.get("job_id")]
+        on_cluster = [x for x in items_ if x["state"] in ("queued", "running") and _ids(x)]
         if on_cluster:
             try:
-                states = cluster.status_many([(x["job_id"], x["folder"]) for x in on_cluster])
+                states = cluster.status_many([(j, x["folder"]) for x in on_cluster for j in _ids(x)])
                 misses = 0
             except cluster.ClusterError as e:
                 misses += 1
@@ -289,20 +342,30 @@ def _watcher():
                     for x in on_cluster:
                         _update(x["id"], detail=f"Can't reach the cluster right now ({e}) - still trying")
             for x in on_cluster:
-                st = states.get(x["job_id"])
+                st = _team_state(x, states)
                 if not st:
                     continue
-                if st["active"]:
-                    if st["state"] == "PENDING":
+                if st["results"]:
+                    if st["waiting_ids"]:        # GPUs that never got a turn: nothing left for them to do
+                        cluster.cancel(st["waiting_ids"])
+                elif st["active"]:
+                    if not st["running"]:
                         why = f" ({st['reason']})" if st.get("reason") and st["reason"] != "None" else ""
-                        _update(x["id"], state="queued", detail=f"Job {x['job_id']} is queued for a GPU{why}")
+                        _update(x["id"], state="queued", gpus_running=0, eta=None,
+                                detail=(f"Job {x['job_id']} is queued for a GPU{why}" if st["jobs"] == 1
+                                        else f"{st['jobs']} jobs are queued, one per GPU{why}"))
                     else:
-                        p, d = _progress(st.get("last", ""), x["scenes"])
+                        p, d = st["p"], st["d"]
                         extra = {} if x.get("running_since") else {"running_since": time.time()}
-                        _update(x["id"], state="running", progress=p, detail=f"Job {x['job_id']}: {d}",
+                        who = f"Job {x['job_id']}" if st["jobs"] == 1 else \
+                            f"{st['running']} of {st['jobs']} GPUs working"
+                        _update(x["id"], state="running", progress=p, detail=f"{who}: {d}",
+                                gpus_running=st["running"], eta=st["eta"],
                                 cluster_tail=st.get("tail", [])[-12:], **extra)
-                elif st["results"]:
-                    _update(x["id"], state="downloading", progress=1.0, detail="Downloading the clips")
+                    continue
+                if st["results"]:
+                    _update(x["id"], state="downloading", progress=1.0, detail="Downloading the clips",
+                            gpus_running=0, eta=None)
                     project_dir = os.path.join(_hooks["projects"], x["project_id"])
                     dest = os.path.join(server_pack.server_dir(project_dir), "studio_results.zip")
                     try:

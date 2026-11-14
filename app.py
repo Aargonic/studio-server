@@ -448,7 +448,7 @@ def phone_status() -> dict:
     for it in cluster_queue.items():
         on_gpu = it["state"] in ("running", "queued") and it.get("cluster_tail")
         row = {k: it.get(k) for k in ("id", "title", "state", "progress", "detail", "error", "job_id",
-                                      "partition", "scenes", "shots", "quality", "added", "started",
+                                      "partition", "scenes", "shots", "quality", "added", "started", "gpus", "gpus_running", "eta",
                                       "submitted", "running_since", "updated", "continues")}
         row["tail"] = [l[:200] for l in ((it.get("cluster_tail") if on_gpu else it.get("log")) or [])[-12:]]
         row["final"] = os.path.basename(it["final"]) if it.get("final") else None
@@ -636,6 +636,15 @@ def api_cluster_queue_action(body):
 
 def api_cluster_state(_body=None):
     return cluster.state()
+
+
+def api_cluster_nodes(body):
+    """How busy each GPU group is and how many jobs you may run at once (asked from the cluster, kept a minute)."""
+    try:
+        data = cluster.nodes(0 if (body or {}).get("refresh") else 60)
+    except cluster.ClusterError as e:
+        raise UserError(str(e))
+    return {"nodes": data, "max_gpus": cluster.MAX_GPUS, "checked": time.time()}
 
 
 def api_cluster_save(body):
@@ -1511,6 +1520,7 @@ def api_generate(body):
             "presenter": body.get("presenter") if quality == "best" and body.get("presenter") in ("intro", "both")
             else "off",
             "presenter_look": str(body.get("presenter_look") or "").strip()[:700],
+            "gpus": max(1, min(cluster.MAX_GPUS, int(body.get("gpus") or 1))),
             "sfx": sfx_level != "off", "sfx_level": sfx_level,
             "pixabay_key": (body.get("pixabay_key") or "").strip()}
     if auto_cluster:
@@ -2047,6 +2057,7 @@ POST_ROUTES = {
     "/api/shots/apply": api_shots_apply,
     "/api/phone": api_phone_action,
     "/api/cluster/save": api_cluster_save,
+    "/api/cluster/nodes": api_cluster_nodes,
     "/api/cluster/connect": api_cluster_connect,
     "/api/cluster/test": api_cluster_test,
     "/api/server/import": api_server_import,

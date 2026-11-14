@@ -291,7 +291,7 @@ def make_quality_pack(project_dir: str, style: str, upscale: str = "best", smoot
         z.writestr(f"{folder}/settings.json", json.dumps(settings, indent=1, ensure_ascii=False))
         z.writestr(f"{folder}/download_models.sh", _download_script(list(dict.fromkeys(models))))
         z.writestr(f"{folder}/README.txt", _readme(len(scenes), folder))
-        for fname in ("studio_server_run.py", "studio_quality.py", "run_server.sh", "studio_job.sbatch"):
+        for fname in ("studio_server_run.py", "studio_quality.py", "studio_team.py", "run_server.sh", "studio_job.sbatch"):
             with open(os.path.join(SERVER_FILES, fname), encoding="utf-8") as f:
                 z.writestr(f"{folder}/{fname}", f.read().replace("\r\n", "\n"))
         with open(os.path.join(ROOT, "enhance.py"), encoding="utf-8") as f:
@@ -353,7 +353,7 @@ def make_pack(project_dir: str, workflow_path: str, style: str, clip_frames: int
         z.writestr(f"{folder}/settings.json", json.dumps(settings, indent=1, ensure_ascii=False))
         z.writestr(f"{folder}/download_models.sh", _download_script(list(dict.fromkeys(models + extra))))
         z.writestr(f"{folder}/README.txt", _readme(len(scenes), folder))
-        for fname in ("studio_server_run.py", "run_server.sh", "studio_job.sbatch"):
+        for fname in ("studio_server_run.py", "studio_team.py", "run_server.sh", "studio_job.sbatch"):
             with open(os.path.join(SERVER_FILES, fname), encoding="utf-8") as f:
                 z.writestr(f"{folder}/{fname}", f.read().replace("\r\n", "\n"))   # Linux line endings
         with open(os.path.join(ROOT, "enhance.py"), encoding="utf-8") as f:

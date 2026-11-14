@@ -15,8 +15,10 @@ loaded once, not once per scene):
               48 fps (1080p only - at 4K the PC smooths it).
   5. Sound    Stable Audio 3 makes an ambience/effects bed for each scene.
 
-Everything is remembered in results/made_from.json, so a stopped job (time
-limit) or an edited script only redoes what changed.
+Everything is remembered in results/made/, so a stopped job (time limit) or an
+edited script only redoes what changed. Several GPUs can work on one video at
+once (one Slurm job each): see studio_team.py. The plan is written by one of
+them; stills, motion, upscaling and sound are shared out piece by piece.
 Only Python's standard library is used here.
 """
 import os
@@ -27,6 +29,7 @@ import hashlib
 import zipfile
 
 import studio_server_run as R
+import studio_team as T
 import enhance
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -361,7 +364,27 @@ def _tidy_shot(x: dict, mix: dict, narration: str) -> dict:
     return out
 
 
-def run(server, settings, results, timeout, log) -> int:
+# Rough seconds per piece on a 24 GB GPU (Faster, Full), used for the time estimate until this run has
+# measured its own. "s2v" is per 5-second piece of presenter speech.
+EST = {"still": (45, 240), "raw": (600, 2700), "final": (600, 600), "sfx": (60, 60), "s2v": (600, 1260)}
+IMG_EXTS = (".png", ".jpg", ".webp")
+SFX_EXTS = (".flac", ".wav", ".mp3", ".opus")
+
+
+def run(server, settings, results, timeout, log, team=None, made=None) -> int:
+    team = team or T.Team(results, log)
+    made = made or T.Made(results)
+    if not team.start():
+        log(f"All {team.size} GPU place(s) for this video are taken - this job has nothing to do.")
+        team.stop()
+        return 0
+    try:
+        return _run(server, settings, results, timeout, log, team, made)
+    finally:
+        team.stop()
+
+
+def _run(server, settings, results, timeout, log, team, made) -> int:
     t_all = time.time()
     scenes = settings["scenes"]
     fast = settings.get("speed") == "fast"
@@ -370,20 +393,12 @@ def run(server, settings, results, timeout, log) -> int:
     want_sfx = bool(settings.get("sfx"))
     for d in ("plan", "stills", "raw"):
         os.makedirs(os.path.join(results, d), exist_ok=True)
-    made_path = os.path.join(results, "made_from.json")
-    try:
-        with open(made_path, encoding="utf-8") as f:
-            made = json.load(f)
-    except (OSError, ValueError):
-        made = {}
 
     def remember(key, value):
-        made[key] = value
-        with open(made_path, "w", encoding="utf-8") as f:
-            json.dump(made, f, indent=1)
+        made.set(key, value)
 
     def fresh(key, h, path):
-        return made.get(key) == h and path and os.path.isfile(path)
+        return bool(path) and os.path.isfile(path) and made.get(key) == h
 
     def find(folder, stem, exts):
         for e in exts:
@@ -393,15 +408,42 @@ def run(server, settings, results, timeout, log) -> int:
         return None
 
     total_shots = sum(int(s.get("shots") or 1) for s in scenes)
-    units = len(scenes) + 1 + total_shots * 3 + (len(scenes) if want_sfx else 0)
-    done_units = [0]
+    units = [len(scenes) + 1 + total_shots * 3 + (len(scenes) if want_sfx else 0)]
+    expected = []       # (step, stage, size) for every piece of work, known once the shots are planned
 
-    def step(text):
-        done_units[0] += 1
-        log(f"Step {min(done_units[0], units)}/{units}: {text}")
+    def left():
+        """Seconds of GPU work still to do (for one GPU), or None before the plan exists."""
+        if not expected:
+            return None
+        avg = {st: team.average(st, EST[st][0 if fast else 1]) for st in EST}
+        return sum(avg[st] * size for key, st, size in expected if size and not team.stepped(key))
+
+    def progress(text=""):
+        team.report(units[0], left(), text)
+
+    def step(key, text=None):
+        """A piece is finished (or skipped). Counted once for the whole team, whoever reports it."""
+        new, n = team.step(key)
+        if new and text:
+            log(f"Step {min(n, units[0])}/{units[0]}: {text}")
+            progress(text)
 
     def doing(text):           # progress line for something that takes a while
-        log(f"Step {min(done_units[0], units)}/{units}: {text}")
+        log(f"Step {min(team.done(), units[0])}/{units[0]}: {text}")
+        progress(text)
+
+    def mine(key, have):
+        """Whose piece is this? 'done' (already made), 'failed', 'busy' (another GPU is on it) or 'mine'."""
+        if have():
+            return "done"
+        if team.is_failed(key):
+            return "failed"
+        if not team.claim(key):
+            return "busy"
+        if have():                 # finished by another GPU just before we claimed it
+            team.release(key)
+            return "done"
+        return "mine"
 
     # Every model file this needs, checked before anything starts
     need = {**llm_graph("", "", 0), **image_graph("", 0, fast, "x"), **i2v_graph("x", "", 0, fast, "x")}
@@ -415,12 +457,15 @@ def run(server, settings, results, timeout, log) -> int:
         log("Run:  bash download_models.sh   (then start this job again)")
         return 2
 
-    failed = []
     log(f"Best quality: {len(scenes)} scene(s), {total_shots} shot(s), "
         f"{'4-step' if fast else 'full 20-step'} Wan 2.2, {target[0]}x{target[1]}"
-        f"{', sound effects' if want_sfx else ''}")
+        f"{', sound effects' if want_sfx else ''}"
+        f"{f' - sharing the work between up to {team.size} GPUs (this is {team.me})' if team.size > 1 else ''}")
+    progress("starting")
 
     # 1. Plan ---------------------------------------------------------------
+    # One GPU writes the plan; the others wait here, then read the same plan from the shared folder.
+    team.wait_turn("plan", "Waiting while another GPU plans the shots")
     script = "\n\n".join(f"[Scene {s['index'] + 1}] {s['text']}" for s in scenes)
     bible_path = os.path.join(results, "plan", "bible.json")
     hb = _h(script[:20000], style)
@@ -441,7 +486,7 @@ def run(server, settings, results, timeout, log) -> int:
         with open(bible_path, "w", encoding="utf-8") as f:
             json.dump(bible, f, indent=1, ensure_ascii=False)
         remember("bible", hb)
-    step("visual bible written")
+    step("bible", "visual bible written")
 
     mix = settings.get("mix") or {}
     rules = "\n".join([MIX_DIAGRAM] * bool(mix.get("diagrams")) + [MIX_STOCK] * bool(mix.get("stock")))
@@ -534,8 +579,9 @@ def run(server, settings, results, timeout, log) -> int:
             last_diagram = k
         kinds = [x.get("kind", "ai") for x in plan["shots"]]
         extra = "" if set(kinds) <= {"ai"} else " - " + ", ".join(kinds)
-        step(f"scene {i + 1} planned ({len(plan['shots'])} shot(s){extra})")
+        step(f"plan/{i}", f"scene {i + 1} planned ({len(plan['shots'])} shot(s){extra})")
 
+    team.release("plan")
     if settings.get("plan_only"):        # tests: just the shot plan
         log(f"Plan only: {sum(len(p['shots']) for p in plans.values())} shot(s) planned")
         return 0
@@ -549,134 +595,34 @@ def run(server, settings, results, timeout, log) -> int:
             log("Run:  bash download_models.sh   (then start this job again)")
             return 2
 
-    # 2. Stills --------------------------------------------------------------
-    stills = {}
+    # Every piece of work there is, for the progress count and the time estimate
+    def _chunks(i):
+        audio = os.path.join(HERE, "audio", f"scene_{i:03d}.wav")
+        secs = _wav_seconds(audio) if os.path.isfile(audio) else 8.0
+        return secs, max(1, min(S2V_MAX_CHUNKS, -(-int(secs * VID_FPS + 1) // S2V_CHUNK)))
+
+    expected.append(("bible", "still", 0))
     for s in scenes:
         i = s["index"]
+        expected.append((f"plan/{i}", "still", 0))
         for j, shot in enumerate(plans[i]["shots"]):
             stem = f"scene_{i:03d}_s{j}"
-            if shot.get("kind") == "presenter":
-                # One portrait for the whole film: your own picture if the job has one, else drawn once
-                path = find(HERE, "presenter_ref", (".png", ".jpg", ".jpeg", ".webp"))
-                if path:
-                    hs = _h("own portrait", _file_hash(path))
-                else:
-                    look = str(presenter.get("prompt") or "").strip() or PRESENTER_LOOK
-                    hs = _h(look, fast, M["img_unet"], int(presenter.get("take") or 0))
-                    path = find(os.path.join(results, "stills"), "presenter", (".png", ".jpg", ".webp"))
-                    if not fresh("still/presenter", hs, path):
-                        doing("drawing the presenter")
-                        out, err = R.run_prompt(server, image_graph(look, _seed("img", hs), fast, "studio_q/presenter"),
-                                                timeout)
-                        path = R.fetch_output(server, out, os.path.join(results, "stills", "presenter"),
-                                              (".png", ".jpg", ".webp")) if out else None
-                        if not path:
-                            log(f"Scene {i}: the presenter's picture FAILED - {err or 'no image saved'}")
-                            failed.append(i)
-                            step(f"scene {i + 1}: presenter picture failed")
-                            continue
-                        remember("still/presenter", hs)
-                stills[stem] = (path, hs)
-                step(f"scene {i + 1}: presenter picture ready")
-                continue
-            if shot.get("kind", "ai") != "ai":
-                step(f"scene {i + 1} shot {j + 1}: {shot['kind']} - made on your PC")
-                continue
-            prompt = f"{shot['image'].strip()} {('Style: ' + style) if style else ''}".strip()
-            # A re-roll ("take") from the shot editor makes a new still; take 0 keeps the old hash
-            hs = _h(prompt, fast, M["img_unet"], shot["take"]) if shot.get("take") else _h(prompt, fast, M["img_unet"])
-            path = find(os.path.join(results, "stills"), stem, (".png", ".jpg", ".webp"))
-            if not fresh(f"still/{stem}", hs, path):
-                doing(f"drawing scene {i + 1} shot {j + 1}")
-                out, err = R.run_prompt(server, image_graph(prompt, _seed("img", hs), fast, f"studio_q/{stem}"), timeout)
-                path = R.fetch_output(server, out, os.path.join(results, "stills", stem), (".png", ".jpg", ".webp")) \
-                    if out else None
-                if not path:
-                    log(f"Scene {i} shot {j + 1}: still FAILED - {err or 'no image saved'}")
-                    failed.append(i)
-                    step(f"scene {i + 1} shot {j + 1} still failed")
-                    continue
-                remember(f"still/{stem}", hs)
-            stills[stem] = (path, hs)
-            step(f"scene {i + 1} shot {j + 1}: still drawn")
+            kind = shot.get("kind", "ai")
+            if kind == "presenter":
+                n_ = _chunks(i)[1]
+                sizes = (("still", 0.3), ("s2v", n_), ("final", n_ * S2V_CHUNK / float(VID_FRAMES)))
+            elif kind == "ai":
+                sizes = (("still", 1), ("raw", 1), ("final", 1))
+            else:
+                sizes = (("still", 0), ("raw", 0), ("final", 0))
+            for part, (stage, size) in zip(("still", "raw", "final"), sizes):
+                expected.append((f"{part}/{stem}", stage, size))
+        if want_sfx:
+            expected.append((f"sfx/scene_{i:03d}_sfx", "sfx", 1))
+    units[0] = len(expected)
+    progress("shots planned")
 
-    # 3. Motion ----------------------------------------------------------------
-    raws = {}
-    for s in scenes:
-        i = s["index"]
-        for j, shot in enumerate(plans[i]["shots"]):
-            stem = f"scene_{i:03d}_s{j}"
-            if stem not in stills:
-                step(f"scene {i + 1} shot {j + 1}: " +
-                     ("made on your PC" if shot.get("kind", "ai") != "ai" else "skipped (no still)"))
-                continue
-            still, hs = stills[stem]
-            if shot.get("kind") == "presenter":
-                audio = os.path.join(HERE, "audio", f"scene_{i:03d}.wav")
-                if not os.path.isfile(audio):
-                    log(f"Scene {i}: the presenter has no narration to speak (audio/scene_{i:03d}.wav is missing)")
-                    failed.append(i)
-                    step(f"scene {i + 1}: presenter skipped")
-                    continue
-                secs = _wav_seconds(audio)
-                chunks = max(1, min(S2V_MAX_CHUNKS, -(-int(secs * VID_FPS + 1) // S2V_CHUNK)))
-                hv = _h(hs, _file_hash(audio), "s2v", M["s2v_unet"], S2V_W, S2V_H, chunks, S2V_STEPS[bool(fast)],
-                        int(shot.get("take") or 0))
-                path = find(os.path.join(results, "raw"), stem, R.VIDEO_EXTS)
-                if not fresh(f"raw/{stem}", hv, path):
-                    doing(f"presenter speaking scene {i + 1} ({secs:.0f} s of narration, {chunks} piece(s))")
-                    t0 = time.time()
-                    path, err = None, None
-                    try:
-                        out, err = R.run_prompt(server, s2v_graph(R.upload(server, still), R.upload(server, audio),
-                                                                  PRESENTER_MOTION, _seed("s2v", hv), chunks,
-                                                                  f"studio_q/{stem}", fast),
-                                                max(timeout, chunks * 45 * 60))   # long scenes take hours
-                        if out:
-                            path = R.fetch_output(server, out, os.path.join(results, "raw", stem), R.VIDEO_EXTS)
-                    except Exception as e:  # noqa: BLE001
-                        err = str(e)
-                    if not path:
-                        log(f"Scene {i}: the presenter FAILED - {err or 'no video saved'}")
-                        failed.append(i)
-                        step(f"scene {i + 1}: presenter failed")
-                        continue
-                    remember(f"raw/{stem}", hv)
-                    log(f"Scene {i}: presenter made in {time.time() - t0:.0f} s")
-                raws[stem] = (path, hv)
-                step(f"scene {i + 1}: presenter speaking")
-                continue
-            motion = f"{shot.get('motion', '')} {shot['image'][:400]}".strip()
-            hv = _h(hs, motion, fast, M["i2v_high"])
-            path = find(os.path.join(results, "raw"), stem, R.VIDEO_EXTS)
-            if not fresh(f"raw/{stem}", hv, path):
-                doing(f"animating scene {i + 1} shot {j + 1}")
-                t0 = time.time()
-                try:
-                    name = R.upload(server, still)
-                except Exception as e:  # noqa: BLE001
-                    name, err = None, str(e)
-                path = None
-                if name:
-                    for save in ("mp4", "webm"):
-                        out, err = R.run_prompt(server, i2v_graph(name, motion, _seed("vid", hv), fast,
-                                                                  f"studio_q/{stem}", save), timeout)
-                        if out:
-                            path = R.fetch_output(server, out, os.path.join(results, "raw", stem), R.VIDEO_EXTS)
-                            break
-                        if save == "mp4" and not any(k in (err or "") for k in ("SaveVideo", "CreateVideo", "format")):
-                            break
-                if not path:
-                    log(f"Scene {i} shot {j + 1}: animation FAILED - {err or 'no video saved'}")
-                    failed.append(i)
-                    step(f"scene {i + 1} shot {j + 1} animation failed")
-                    continue
-                remember(f"raw/{stem}", hv)
-                log(f"Scene {i} shot {j + 1}: animated in {time.time() - t0:.0f} s")
-            raws[stem] = (path, hv)
-            step(f"scene {i + 1} shot {j + 1}: animated")
-
-    # 4. Enhance ---------------------------------------------------------------
+    # How clips get upscaled (decided once, from what this ComfyUI has)
     enhance.TARGET = target
     info = {}
     for node in enhance.ENHANCE_NODES:
@@ -684,100 +630,324 @@ def run(server, settings, results, timeout, log) -> int:
             info.update(R.get_json(f"{server}/object_info/{node}"))
         except Exception:
             pass
-    have = enhance.installed_from(info)
+    have_nodes = enhance.installed_from(info)
     unets = enhance._options(info, "UNETLoader", "unet_name")
     big = next((m for m in ("seedvr2_7b_fp16.safetensors", "seedvr2_7b_sharp_fp16.safetensors",
                             "seedvr2_7b_fp8_e4m3fn.safetensors") if m in unets), None)
     if big:
-        have["seedvr2"] = big
-    p = enhance.plan_from(have, settings.get("upscale", "best"), bool(settings.get("smooth", True)))
+        have_nodes["seedvr2"] = big
+    p = enhance.plan_from(have_nodes, settings.get("upscale", "best"), bool(settings.get("smooth", True)))
     if target[0] > 1920:
         p["film"] = None        # at 4K the frames are too big to triple here; the PC smooths them
     for n_ in p.get("notes", []):
         log(f"Note: {n_}")
     ek = enhance.key_for(p)
-    pc_shots = sum(1 for pl in plans.values() for x in pl["shots"]
-                   if x.get("kind", "ai") not in ("ai", "presenter"))
-    for _ in range(pc_shots):
-        step("diagram/stock shot: nothing to upscale")
-    for stem, (raw, hv) in sorted(raws.items()):
-        final = find(results, stem, R.VIDEO_EXTS)
-        he = _h(hv, ek)
-        if fresh(f"final/{stem}", he, final):
-            step(f"{stem.replace('scene_', 'scene ')}: already enhanced")
-            continue
-        for f_ in os.listdir(results):
-            if f_.startswith(stem + ".") and os.path.isfile(os.path.join(results, f_)):
-                os.remove(os.path.join(results, f_))
-        made_ok = None
-        if p["upscale"] != "off" or p.get("film"):
-            sc, sh = stem[len("scene_"):].split("_s")
-            doing(f"upscaling scene {int(sc) + 1} shot {int(sh) + 1}")
-            t0 = time.time()
-            try:
-                name = R.upload(server, raw)
-                for save in ("mp4", "webm"):
-                    out, err = R.run_prompt(server, enhance.build_graph(name, p, (0, 0), float(VID_FPS), save=save),
-                                            timeout)
-                    if out:
-                        made_ok = R.fetch_output(server, out, os.path.join(results, stem), R.VIDEO_EXTS)
-                        break
-                    if save == "mp4" and not any(k in (err or "") for k in ("SaveVideo", "CreateVideo", "format")):
-                        break
-            except Exception as e:  # noqa: BLE001
-                err = str(e)
-            if made_ok:
-                log(f"{stem}: enhanced in {time.time() - t0:.0f} s")
-            else:
-                log(f"{stem}: enhancing failed ({err}) - keeping the original clip")
-        if not made_ok:
-            import shutil
-            shutil.copy2(raw, os.path.join(results, stem + os.path.splitext(raw)[1]))
-            he = _h(hv, "none")
-        remember(f"final/{stem}", he)
-        step(f"{stem}: enhanced")
+    stills_dir, raw_dir = os.path.join(results, "stills"), os.path.join(results, "raw")
+    told_waiting = False
 
-    # 5. Sound -----------------------------------------------------------------
-    if want_sfx:
+    # Stage by stage (so each big model is loaded once), and round after round: a piece another GPU is
+    # making is skipped for now and looked at again next round, until nothing is left.
+    while True:
+        waiting = 0          # pieces another GPU is busy with
+        worked = False
+
+        # 2. Stills ----------------------------------------------------------
+        stills = {}
         for s in scenes:
             i = s["index"]
-            stem = f"scene_{i:03d}_sfx"
-            secs = min(120.0, max(4.0, float(s.get("seconds") or 8) + 1.5))
-            prompt = f"{str(plans[i].get('sfx', '')).strip().rstrip('.')}. No music, no voices. Length: {int(round(secs))} seconds"
-            hs = _h(prompt, secs, M["sfx_ckpt"])
-            path = find(results, stem, (".flac", ".wav", ".mp3", ".opus"))
-            if not fresh(f"sfx/{stem}", hs, path):
-                out, err = R.run_prompt(server, sfx_graph(prompt, secs, _seed("sfx", hs), f"studio_q/{stem}"), timeout)
-                path = R.fetch_output(server, out, os.path.join(results, stem), (".flac", ".wav", ".mp3", ".opus")) \
-                    if out else None
-                if not path:
-                    log(f"Scene {i}: sound effects failed ({err or 'no audio'}) - the scene just has no effects")
-                    step(f"scene {i + 1} sound skipped")
+            for j, shot in enumerate(plans[i]["shots"]):
+                stem = f"scene_{i:03d}_s{j}"
+                k_s, k_r, k_f = f"still/{stem}", f"raw/{stem}", f"final/{stem}"
+                kind = shot.get("kind", "ai")
+                if kind not in ("ai", "presenter"):
+                    step(k_s, f"scene {i + 1} shot {j + 1}: {kind} - made on your PC")
+                    step(k_r)
+                    step(k_f)
                     continue
-                remember(f"sfx/{stem}", hs)
-            step(f"scene {i + 1}: sound effects made")
+                if kind == "presenter":
+                    # One portrait for the whole film: your own picture if the job has one, else drawn once
+                    own = find(HERE, "presenter_ref", (".png", ".jpg", ".jpeg", ".webp"))
+                    look = str(presenter.get("prompt") or "").strip() or PRESENTER_LOOK
+                    hs = _h("own portrait", _file_hash(own)) if own else \
+                        _h(look, fast, M["img_unet"], int(presenter.get("take") or 0))
 
-    # Pack -----------------------------------------------------------------------
-    prompts = {f"scene_{i:03d}": plans[i] for i in plans}
-    with open(os.path.join(results, "plan", "prompts.json"), "w", encoding="utf-8") as f:
-        json.dump({"bible": bible, "scenes": prompts}, f, indent=1, ensure_ascii=False)
+                    def have(hs=hs, own=own):
+                        if own:
+                            return own
+                        f_ = find(stills_dir, "presenter", IMG_EXTS)
+                        return f_ if fresh("still/presenter", hs, f_) else None
+                    key, prompt, out_base = "still/presenter", look, os.path.join(stills_dir, "presenter")
+                    label, prefix = "the presenter", "studio_q/presenter"
+                else:
+                    prompt = f"{shot['image'].strip()} {('Style: ' + style) if style else ''}".strip()
+                    # A re-roll ("take") from the shot editor makes a new still; take 0 keeps the old hash
+                    hs = _h(prompt, fast, M["img_unet"], shot["take"]) if shot.get("take") \
+                        else _h(prompt, fast, M["img_unet"])
+
+                    def have(hs=hs, stem=stem, k_s=k_s):
+                        f_ = find(stills_dir, stem, IMG_EXTS)
+                        return f_ if fresh(k_s, hs, f_) else None
+                    key, out_base = k_s, os.path.join(stills_dir, stem)
+                    label, prefix = f"scene {i + 1} shot {j + 1}", f"studio_q/{stem}"
+                who = mine(key, have)
+                if who == "busy":
+                    waiting += 1
+                    continue
+                if who == "failed":
+                    team.fail(k_s, i)
+                    step(k_s)
+                    continue
+                if who == "mine":
+                    worked = True
+                    doing(f"drawing {label}")
+                    t0 = time.time()
+                    try:
+                        out, err = R.run_prompt(server, image_graph(prompt, _seed("img", hs), fast, prefix), timeout)
+                        path = R.fetch_output(server, out, out_base, IMG_EXTS) if out else None
+                    except Exception as e:  # noqa: BLE001
+                        path, err = None, str(e)
+                    if not path:
+                        log(f"Scene {i} shot {j + 1}: still FAILED - {err or 'no image saved'}")
+                        team.fail(key, i)
+                        team.fail(k_s, i)
+                        team.release(key)
+                        step(k_s, f"{label}: still failed")
+                        continue
+                    remember(key, hs)
+                    team.timed("still", time.time() - t0)
+                    team.release(key)
+                stills[stem] = (have(), hs)
+                step(k_s, f"scene {i + 1}: presenter picture ready" if kind == "presenter"
+                     else f"scene {i + 1} shot {j + 1}: still drawn")
+
+        # 3. Motion ------------------------------------------------------------
+        raws = {}
+        for s in scenes:
+            i = s["index"]
+            for j, shot in enumerate(plans[i]["shots"]):
+                stem = f"scene_{i:03d}_s{j}"
+                k_s, k_r, k_f = f"still/{stem}", f"raw/{stem}", f"final/{stem}"
+                if stem not in stills:
+                    if team.is_failed(k_s):             # no still, so no clip
+                        step(k_r, f"scene {i + 1} shot {j + 1}: skipped (no still)")
+                        step(k_f)
+                    continue
+                still, hs = stills[stem]
+                presenter_shot = shot.get("kind") == "presenter"
+                chunks = 1
+                if presenter_shot:
+                    audio = os.path.join(HERE, "audio", f"scene_{i:03d}.wav")
+                    if not os.path.isfile(audio):
+                        if not team.stepped(k_r):
+                            log(f"Scene {i}: the presenter has no narration to speak "
+                                f"(audio/scene_{i:03d}.wav is missing)")
+                        team.fail(k_r, i)
+                        step(k_r, f"scene {i + 1}: presenter skipped")
+                        step(k_f)
+                        continue
+                    secs, chunks = _chunks(i)
+                    hv = _h(hs, _file_hash(audio), "s2v", M["s2v_unet"], S2V_W, S2V_H, chunks,
+                            S2V_STEPS[bool(fast)], int(shot.get("take") or 0))
+                else:
+                    motion = f"{shot.get('motion', '')} {shot['image'][:400]}".strip()
+                    hv = _h(hs, motion, fast, M["i2v_high"])
+
+                def have(hv=hv, stem=stem, k_r=k_r):
+                    f_ = find(raw_dir, stem, R.VIDEO_EXTS)
+                    return f_ if fresh(k_r, hv, f_) else None
+                who = mine(k_r, have)
+                if who == "busy":
+                    waiting += 1
+                    continue
+                if who == "failed":
+                    step(k_r)
+                    step(k_f)
+                    continue
+                if who == "mine":
+                    worked = True
+                    t0 = time.time()
+                    path, err = None, None
+                    try:
+                        if presenter_shot:
+                            doing(f"presenter speaking scene {i + 1} ({secs:.0f} s of narration, {chunks} piece(s))")
+                            out, err = R.run_prompt(server, s2v_graph(R.upload(server, still), R.upload(server, audio),
+                                                                      PRESENTER_MOTION, _seed("s2v", hv), chunks,
+                                                                      f"studio_q/{stem}", fast),
+                                                    max(timeout, chunks * 45 * 60))   # long scenes take hours
+                            if out:
+                                path = R.fetch_output(server, out, os.path.join(raw_dir, stem), R.VIDEO_EXTS)
+                        else:
+                            doing(f"animating scene {i + 1} shot {j + 1}")
+                            name = R.upload(server, still)
+                            for save in ("mp4", "webm"):
+                                out, err = R.run_prompt(server, i2v_graph(name, motion, _seed("vid", hv), fast,
+                                                                          f"studio_q/{stem}", save), timeout)
+                                if out:
+                                    path = R.fetch_output(server, out, os.path.join(raw_dir, stem), R.VIDEO_EXTS)
+                                    break
+                                if save == "mp4" and not any(k in (err or "")
+                                                             for k in ("SaveVideo", "CreateVideo", "format")):
+                                    break
+                    except Exception as e:  # noqa: BLE001
+                        err = str(e)
+                    if not path:
+                        log(f"Scene {i} shot {j + 1}: {'the presenter' if presenter_shot else 'animation'} FAILED - "
+                            f"{err or 'no video saved'}")
+                        team.fail(k_r, i)
+                        team.release(k_r)
+                        step(k_r, f"scene {i + 1} shot {j + 1}: animation failed")
+                        step(k_f)
+                        continue
+                    remember(k_r, hv)
+                    team.timed("s2v" if presenter_shot else "raw", (time.time() - t0) / chunks)
+                    team.release(k_r)
+                    log(f"Scene {i} shot {j + 1}: {'presenter made' if presenter_shot else 'animated'} "
+                        f"in {time.time() - t0:.0f} s")
+                raws[stem] = (have(), hv, chunks * S2V_CHUNK / float(VID_FRAMES) if presenter_shot else 1.0)
+                step(k_r, f"scene {i + 1}: presenter speaking" if presenter_shot
+                     else f"scene {i + 1} shot {j + 1}: animated")
+
+        # 4. Enhance -----------------------------------------------------------
+        for stem, (raw, hv, size) in sorted(raws.items()):
+            k_f = f"final/{stem}"
+            if team.stepped(k_f) or not raw:
+                continue
+            he = _h(hv, ek)
+
+            def have(he=he, stem=stem, k_f=k_f):
+                f_ = find(results, stem, R.VIDEO_EXTS)
+                return f_ if fresh(k_f, he, f_) else None
+            who = mine(k_f, have)
+            if who == "busy":
+                waiting += 1
+                continue
+            if who == "done":
+                step(k_f, f"{stem.replace('scene_', 'scene ')}: already enhanced")
+                continue
+            if who == "failed":
+                step(k_f)
+                continue
+            worked = True
+            for f_ in os.listdir(results):
+                if f_.startswith(stem + ".") and os.path.isfile(os.path.join(results, f_)):
+                    os.remove(os.path.join(results, f_))
+            made_ok, err = None, None
+            t0 = time.time()
+            if p["upscale"] != "off" or p.get("film"):
+                sc, sh = stem[len("scene_"):].split("_s")
+                doing(f"upscaling scene {int(sc) + 1} shot {int(sh) + 1}")
+                try:
+                    name = R.upload(server, raw)
+                    for save in ("mp4", "webm"):
+                        out, err = R.run_prompt(server, enhance.build_graph(name, p, (0, 0), float(VID_FPS), save=save),
+                                                timeout)
+                        if out:
+                            made_ok = R.fetch_output(server, out, os.path.join(results, stem), R.VIDEO_EXTS)
+                            break
+                        if save == "mp4" and not any(k in (err or "") for k in ("SaveVideo", "CreateVideo", "format")):
+                            break
+                except Exception as e:  # noqa: BLE001
+                    err = str(e)
+                if made_ok:
+                    log(f"{stem}: enhanced in {time.time() - t0:.0f} s")
+                    team.timed("final", (time.time() - t0) / max(size, 0.1))
+                else:
+                    log(f"{stem}: enhancing failed ({err}) - keeping the original clip")
+            if not made_ok:
+                import shutil
+                tmp = os.path.join(results, f".{stem}.part")
+                shutil.copy2(raw, tmp)
+                os.replace(tmp, os.path.join(results, stem + os.path.splitext(raw)[1]))
+                he = _h(hv, "none")
+            remember(k_f, he)
+            team.release(k_f)
+            step(k_f, f"{stem}: enhanced")
+
+        # 5. Sound -------------------------------------------------------------
+        if want_sfx:
+            for s in scenes:
+                i = s["index"]
+                stem = f"scene_{i:03d}_sfx"
+                k_x = f"sfx/{stem}"
+                if team.stepped(k_x):
+                    continue
+                secs = min(120.0, max(4.0, float(s.get("seconds") or 8) + 1.5))
+                prompt = (f"{str(plans[i].get('sfx', '')).strip().rstrip('.')}. No music, no voices. "
+                          f"Length: {int(round(secs))} seconds")
+                hs = _h(prompt, secs, M["sfx_ckpt"])
+
+                def have(hs=hs, stem=stem, k_x=k_x):
+                    f_ = find(results, stem, SFX_EXTS)
+                    return f_ if fresh(k_x, hs, f_) else None
+                who = mine(k_x, have)
+                if who == "busy":
+                    waiting += 1
+                    continue
+                if who == "mine":
+                    worked = True
+                    t0 = time.time()
+                    try:
+                        out, err = R.run_prompt(server, sfx_graph(prompt, secs, _seed("sfx", hs), f"studio_q/{stem}"),
+                                                timeout)
+                        path = R.fetch_output(server, out, os.path.join(results, stem), SFX_EXTS) if out else None
+                    except Exception as e:  # noqa: BLE001
+                        path, err = None, str(e)
+                    if not path:
+                        log(f"Scene {i}: sound effects failed ({err or 'no audio'}) - the scene just has no effects")
+                        team.fail(k_x)
+                        team.release(k_x)
+                        step(k_x, f"scene {i + 1} sound skipped")
+                        continue
+                    remember(k_x, hs)
+                    team.timed("sfx", time.time() - t0)
+                    team.release(k_x)
+                step(k_x, f"scene {i + 1}: sound effects made" if who != "failed" else None)
+
+        if not waiting:
+            break
+        if not worked:
+            if not told_waiting:
+                log("This GPU has no piece left to start - waiting for the other GPUs to finish theirs")
+                told_waiting = True
+            time.sleep(10)
+
+    # Pack (by one GPU; the others wait until the file is there) ---------------------
+    failed = team.failed_scenes()
+    pc_shots = sum(1 for pl in plans.values() for x in pl["shots"]
+                   if x.get("kind", "ai") not in ("ai", "presenter"))
     zpath = os.path.join(HERE, "studio_results.zip")
-    with zipfile.ZipFile(zpath + ".part", "w", zipfile.ZIP_STORED) as z:
-        for f_ in sorted(os.listdir(results)):
-            full = os.path.join(results, f_)
-            if os.path.isfile(full) and re.match(r"scene_\d{3}_(s\d|sfx)\.", f_):
-                z.write(full, f_)
-        for sub in ("stills", "plan"):
-            for f_ in sorted(os.listdir(os.path.join(results, sub))):
-                z.write(os.path.join(results, sub, f_), f"{sub}/{f_}")
-        if os.path.isfile(os.path.join(results, "run_log.txt")):
-            z.write(os.path.join(results, "run_log.txt"), "run_log.txt")
-        z.writestr("studio_job.json", json.dumps({"project": settings.get("project"),
-                                                   "pack_id": settings.get("pack_id"), "mode": "quality",
-                                                   "failed": sorted(set(failed))}))
-    os.replace(zpath + ".part", zpath)
-    log(f"Done in {(time.time() - t_all) / 60:.1f} min. "
-        f"{len(raws)} of {total_shots - pc_shots} AI shot(s) made{', some failed' if failed else ''}"
-        f"{f' ({pc_shots} diagram/stock shot(s) are made on your PC)' if pc_shots else ''}.")
-    log(f"Download this file with WinSCP:  {zpath}")
+    packed = False
+    while not os.path.isfile(zpath):
+        if not team.claim("pack"):
+            time.sleep(5)
+            continue
+        prompts = {f"scene_{i:03d}": plans[i] for i in plans}
+        with open(os.path.join(results, "plan", "prompts.json"), "w", encoding="utf-8") as f:
+            json.dump({"bible": bible, "scenes": prompts}, f, indent=1, ensure_ascii=False)
+        with zipfile.ZipFile(zpath + ".part", "w", zipfile.ZIP_STORED) as z:
+            for f_ in sorted(os.listdir(results)):
+                full = os.path.join(results, f_)
+                if os.path.isfile(full) and re.match(r"scene_\d{3}_(s\d+|sfx)\.", f_):
+                    z.write(full, f_)
+            for sub in ("stills", "plan"):
+                for f_ in sorted(os.listdir(os.path.join(results, sub))):
+                    if not f_.endswith(".part"):
+                        z.write(os.path.join(results, sub, f_), f"{sub}/{f_}")
+            if os.path.isfile(os.path.join(results, "run_log.txt")):
+                z.write(os.path.join(results, "run_log.txt"), "run_log.txt")
+            z.writestr("studio_job.json", json.dumps({"project": settings.get("project"),
+                                                       "pack_id": settings.get("pack_id"), "mode": "quality",
+                                                       "failed": failed}))
+        os.replace(zpath + ".part", zpath)
+        packed = True
+    team.report(units[0], 0, "all clips made")
+    if packed:
+        made_n = sum(1 for key, stage, size in expected if key.startswith("raw/") and size
+                     and not team.is_failed(key) and not team.is_failed("still/" + key[4:]))
+        log(f"Done in {(time.time() - t_all) / 60:.1f} min. "
+            f"{made_n} of {sum(1 for key, stage, size in expected if key.startswith('raw/') and size)} AI shot(s) made{', some failed' if failed else ''}"
+            f"{f' ({pc_shots} diagram/stock shot(s) are made on your PC)' if pc_shots else ''}.")
+        log(f"Download this file with WinSCP:  {zpath}")
+    else:
+        log("This GPU's part is done (another GPU packed the results).")
     return 0 if not failed else 3

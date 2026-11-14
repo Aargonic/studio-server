@@ -11,6 +11,8 @@ Normally started by run_server.sh, which starts ComfyUI for you if needed.
 
 Safe to run again: scenes that are already finished are skipped, so a job
 that was stopped (time limit, lost connection) carries on where it left off.
+Several copies can run at once on different GPUs (see studio_team.py): each scene
+is made by whichever copy claims it first.
 """
 import argparse
 import hashlib
@@ -28,6 +30,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import enhance  # noqa: E402  (shipped next to this file)
+import studio_team  # noqa: E402  (several GPUs on one video)
 
 VIDEO_EXTS = (".mp4", ".webm", ".mov", ".mkv")
 LOG = None
@@ -238,7 +241,11 @@ def main():
         dev = get_json(f"{server}/system_stats").get("devices", [{}])[0]
         log(f"GPU: {dev.get('name', '?')}, {round(dev.get('vram_total', 0) / 2**30)} GB")
     except Exception:
-        pass
+        dev = {}
+    if str(dev.get("type", "")).lower() == "cpu":
+        log("ERROR: ComfyUI on this node is running without a GPU - stopping here, so this job doesn't hold "
+            "up the video (any other GPUs on it carry on).")
+        return 4
 
     if settings.get("mode") == "quality":
         import studio_quality
@@ -275,94 +282,159 @@ def main():
 
     # What each finished file was made from, so a changed script or setting
     # remakes that scene instead of reusing an old clip
-    made_path = os.path.join(results, "made_from.json")
+    made = studio_team.Made(results)
+    team = studio_team.Team(results, log)
+    if not team.start():
+        log(f"All {team.size} GPU place(s) for this video are taken - this job has nothing to do.")
+        team.stop()
+        return 0
     try:
-        with open(made_path, encoding="utf-8") as f:
-            made_from = json.load(f)
-    except (OSError, ValueError):
-        made_from = {}
-    enhance_key = enhance.key_for(p) if enhancing else "none"
+        return make_scenes(server, settings, results, raw_dir, jobs, p, enhancing, args.timeout, made, team)
+    finally:
+        team.stop()
 
-    def remember(key, value):
-        made_from[key] = value
-        with open(made_path, "w", encoding="utf-8") as f:
-            json.dump(made_from, f, indent=1)
+
+def make_scenes(server, settings, results, raw_dir, jobs, p, enhancing, timeout, made, team):
+    enhance_key = enhance.key_for(p) if enhancing else "none"
+    fast_guess = 900 if enhancing else 400          # seconds per scene until this run has measured it
 
     def remove(folder, stem):
         for f in os.listdir(folder):
             if f.startswith(stem + ".") and os.path.isfile(os.path.join(folder, f)):
                 os.remove(os.path.join(folder, f))
 
-    failed = []
-    t_all = time.time()
-    for n, (i, job_path) in enumerate(jobs, 1):
-        stem = f"scene_{i:03d}"
-        with open(job_path, "rb") as f:
-            job_hash = hashlib.sha1(f.read()).hexdigest()[:16]
-        final_hash = f"{job_hash}|{enhance_key}"
-        done = [f for f in os.listdir(results) if f.startswith(stem + ".")]
-        if done and made_from.get(stem) == final_hash:
-            log(f"Scene {i} ({n}/{len(jobs)}): already finished, skipping")
-            continue
-        remove(results, stem)
-        raws = [f for f in os.listdir(raw_dir) if f.startswith(stem + ".")]
-        if raws and made_from.get("raw/" + stem) != job_hash:
-            remove(raw_dir, stem)
-            raws = []
-        if raws:
-            raw = os.path.join(raw_dir, raws[0])
-        else:
-            with open(job_path, encoding="utf-8") as f:
-                graph = json.load(f)
-            log(f"Scene {i} ({n}/{len(jobs)}): generating...")
-            t0 = time.time()
-            raw, err = run_graph(server, graph, os.path.join(raw_dir, stem), args.timeout)
-            if not raw:
-                log(f"Scene {i}: FAILED - {err}")
-                failed.append(i)
-                continue
-            log(f"Scene {i}: clip made in {time.time() - t0:.0f} s")
-            remember("raw/" + stem, job_hash)
-        if enhancing:
-            t0 = time.time()
-            try:
-                name = upload(server, raw)
-                fps = float(settings.get("fps") or 16)
-                made, err = None, None
-                for save in ("mp4", "webm"):
-                    graph = enhance.build_graph(name, p, (0, 0), fps, save=save)
-                    made, err = run_graph(server, graph, os.path.join(results, stem), args.timeout)
-                    if made or not err or save == "webm" or not any(
-                            k in err for k in ("SaveVideo", "CreateVideo", "format")):
-                        break
-            except Exception as e:
-                made, err = None, str(e)
-            if made:
-                log(f"Scene {i}: enhanced in {time.time() - t0:.0f} s")
-                remember(stem, final_hash)
-                continue
-            log(f"Scene {i}: enhancing failed ({err}) - keeping the original clip")
-        shutil.copy2(raw, os.path.join(results, stem + os.path.splitext(raw)[1]))
-        remember(stem, final_hash if not enhancing else f"{job_hash}|none")
+    def report(text=""):
+        left = sum(1 for i, _ in jobs if not team.stepped(f"scene/{i}")) * team.average("scene", fast_guess)
+        team.report(len(jobs), left, text)
 
-    # Pack everything Studio needs into one file to download
+    def finished(i, text):
+        new, n = team.step(f"scene/{i}")
+        if new:
+            log(f"Step {min(n, len(jobs))}/{len(jobs)}: {text}")
+            report(text)
+
+    if team.size > 1:
+        log(f"Sharing the work between up to {team.size} GPUs (this is {team.me})")
+    report("starting")
+    t_all = time.time()
+    told_waiting = False
+    while True:
+        waiting, worked = 0, False
+        for n, (i, job_path) in enumerate(jobs, 1):
+            stem = f"scene_{i:03d}"
+            key = f"scene/{i}"
+            if team.stepped(key):
+                continue
+            with open(job_path, "rb") as f:
+                job_hash = hashlib.sha1(f.read()).hexdigest()[:16]
+            final_hash = f"{job_hash}|{enhance_key}"
+
+            def have(stem=stem, final_hash=final_hash):
+                return bool([f for f in os.listdir(results) if f.startswith(stem + ".")]) \
+                    and made.get(stem) == final_hash
+            if have():
+                finished(i, f"scene {i + 1}: already finished")
+                continue
+            if team.is_failed(key):
+                team.step(key)
+                continue
+            if not team.claim(key):
+                waiting += 1
+                continue
+            if have():
+                team.release(key)
+                finished(i, f"scene {i + 1}: already finished")
+                continue
+            worked = True
+            t_scene = time.time()
+            remove(results, stem)
+            raws = [f for f in os.listdir(raw_dir) if f.startswith(stem + ".")]
+            if raws and made.get("raw/" + stem) != job_hash:
+                remove(raw_dir, stem)
+                raws = []
+            if raws:
+                raw = os.path.join(raw_dir, raws[0])
+            else:
+                with open(job_path, encoding="utf-8") as f:
+                    graph = json.load(f)
+                log(f"Scene {i} ({n}/{len(jobs)}): generating...")
+                t0 = time.time()
+                raw, err = run_graph(server, graph, os.path.join(raw_dir, stem), timeout)
+                if not raw:
+                    log(f"Scene {i}: FAILED - {err}")
+                    team.fail(key, i)
+                    team.release(key)
+                    finished(i, f"scene {i + 1}: failed")
+                    continue
+                log(f"Scene {i}: clip made in {time.time() - t0:.0f} s")
+                made.set("raw/" + stem, job_hash)
+            done_hash = final_hash
+            enhanced = False
+            if enhancing:
+                t0 = time.time()
+                try:
+                    name = upload(server, raw)
+                    fps = float(settings.get("fps") or 16)
+                    made_file, err = None, None
+                    for save in ("mp4", "webm"):
+                        graph = enhance.build_graph(name, p, (0, 0), fps, save=save)
+                        made_file, err = run_graph(server, graph, os.path.join(results, stem), timeout)
+                        if made_file or not err or save == "webm" or not any(
+                                k in err for k in ("SaveVideo", "CreateVideo", "format")):
+                            break
+                except Exception as e:
+                    made_file, err = None, str(e)
+                if made_file:
+                    log(f"Scene {i}: enhanced in {time.time() - t0:.0f} s")
+                    enhanced = True
+                else:
+                    log(f"Scene {i}: enhancing failed ({err}) - keeping the original clip")
+                    done_hash = f"{job_hash}|none"
+            if not enhanced:
+                tmp = os.path.join(results, f".{stem}.part")
+                shutil.copy2(raw, tmp)
+                os.replace(tmp, os.path.join(results, stem + os.path.splitext(raw)[1]))
+            made.set(stem, done_hash)
+            team.timed("scene", time.time() - t_scene)
+            team.release(key)
+            finished(i, f"scene {i + 1}: clip ready")
+        if not waiting:
+            break
+        if not worked:
+            if not told_waiting:
+                log("This GPU has no scene left to start - waiting for the other GPUs to finish theirs")
+                told_waiting = True
+            time.sleep(10)
+
+    # Pack everything Studio needs into one file to download (one GPU does it; the others wait for it)
+    failed = team.failed_scenes()
     zpath = os.path.join(HERE, "studio_results.zip")
-    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_STORED) as z:
-        for f in sorted(os.listdir(results)):
-            full = os.path.join(results, f)
-            if os.path.isfile(full) and (f.endswith(VIDEO_EXTS) or f == "run_log.txt"):
-                z.write(full, f)
-        z.writestr("studio_job.json", json.dumps({"project": settings.get("project"),
-                                                   "pack_id": settings.get("pack_id"),
-                                                   "enhanced": bool(enhancing),
-                                                   "failed": failed}))
+    packed = False
+    while not os.path.isfile(zpath):
+        if not team.claim("pack"):
+            time.sleep(5)
+            continue
+        with zipfile.ZipFile(zpath + ".part", "w", zipfile.ZIP_STORED) as z:
+            for f in sorted(os.listdir(results)):
+                full = os.path.join(results, f)
+                if os.path.isfile(full) and (f.endswith(VIDEO_EXTS) or f == "run_log.txt"):
+                    z.write(full, f)
+            z.writestr("studio_job.json", json.dumps({"project": settings.get("project"),
+                                                       "pack_id": settings.get("pack_id"),
+                                                       "enhanced": bool(enhancing),
+                                                       "failed": failed}))
+        os.replace(zpath + ".part", zpath)
+        packed = True
+    team.report(len(jobs), 0, "all clips made")
+    if not packed:
+        log("This GPU's part is done (another GPU packed the results).")
+        return 0 if not failed else 3
     mins = (time.time() - t_all) / 60
     log(f"Done in {mins:.1f} min. {len(jobs) - len(failed)} of {len(jobs)} scene(s) ready.")
     if failed:
         log(f"Failed scenes: {', '.join(str(x) for x in failed)} (run again to retry them)")
     log(f"Download this file with WinSCP:  {zpath}")
     return 0 if not failed else 3
-
 
 if __name__ == "__main__":
     sys.exit(main())

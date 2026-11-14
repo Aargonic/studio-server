@@ -54,6 +54,7 @@ h2 { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: va
 .detail { color: var(--text); margin-top: 6px; overflow-wrap: anywhere; }
 .detail.err { color: #ffc2c9; }
 .meta { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .eta { margin-top: 8px; font-size: 15px; font-weight: 600; color: #c9f7d9; }
 .steps { display: flex; gap: 4px; list-style: none; padding: 0; margin: 14px 0 0; }
 .steps li { flex: 1; text-align: center; font-size: 11px; color: var(--faint); padding-top: 8px;
   border-top: 3px solid var(--inset); }
@@ -118,11 +119,20 @@ function dur(sec) {
 }
 const since = (t, now) => (t ? dur(now - t) : "");
 
+// "About 1 h 20 min left · ready around 14:35" while a video is on the cluster's GPUs
+function etaLine(it, now) {
+  if (it.state !== "running" || !it.eta) return "";
+  const at = new Date(it.eta * 1000);
+  const day = at.toDateString() === new Date().toDateString() ? "" : at.toLocaleDateString([], { weekday: "short" }) + " ";
+  return `About ${dur(Math.max(60, it.eta - now))} left · ready around ${day}${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+}
+
 function leadCard(it, now) {
   const idx = STEPS.findIndex(([, st]) => st.includes(it.state));
   const pct = Math.round((it.progress || 0) * 100);
   const phase = { sending: it.started, queued: it.submitted, running: it.running_since }[it.state];
-  const meta = [it.job_id ? `Slurm job ${it.job_id}` : "", it.partition,
+  const gpus = it.gpus > 1 ? (it.state === "running" && it.gpus_running ? `${it.gpus_running} of ${it.gpus} GPUs working` : `${it.gpus} GPUs`) : "";
+  const meta = [it.job_id ? `Slurm job ${it.job_id}` : "", it.partition, gpus,
     it.scenes ? `${it.scenes} scenes${it.shots ? `, ${it.shots} shots` : ""}` : "",
     phase ? `this step ${since(phase, now)}` : "", it.continues ? `re-sent ${it.continues}×` : ""].filter(Boolean);
   const detail = it.state === "failed" && it.error ? `${it.detail}: ${it.error}` : it.detail;
@@ -131,6 +141,7 @@ function leadCard(it, now) {
     <ol class="steps">${STEPS.map(([n], k) => `<li class="${it.state === "done" || k < idx ? "done" : k === idx ? "active" : ""}">${n}</li>`).join("")}</ol>
     <div class="big"><div class="bar"><i style="width:${pct}%"></i></div><div class="pct">${pct}<small>%</small></div></div>
     <div class="detail ${it.state === "failed" ? "err" : ""}">${esc(detail)}</div>
+    ${etaLine(it, now) ? `<div class="eta">${esc(etaLine(it, now))}</div>` : ""}
     <div class="meta">${esc(meta.join(" · "))}</div>
     ${it.tail && it.tail.length ? `<details ${logOpen ? "open" : ""} id="log"><summary>Live log</summary><pre>${esc(it.tail.join("\n"))}</pre></details>` : ""}
   </div>`;
@@ -144,7 +155,7 @@ function rowCard(it, now) {
     <div class="row"><div class="title">${esc(it.title)}</div><span class="chip ${it.state}">${LABEL[it.state] || esc(it.state)}</span></div>
     <div class="detail ${it.state === "failed" ? "err" : ""}">${esc(detail)}</div>
     ${["running", "finishing"].includes(it.state) ? `<div class="bar small-bar"><i style="width:${pct}%"></i></div>` : ""}
-    <div class="meta">${esc([it.job_id ? `job ${it.job_id}` : "", when].filter(Boolean).join(" · "))}</div>
+    <div class="meta">${esc([etaLine(it, now), it.job_id ? `job ${it.job_id}` : "", when].filter(Boolean).join(" · "))}</div>
   </div>`;
 }
 

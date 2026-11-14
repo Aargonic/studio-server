@@ -257,14 +257,70 @@ def test() -> dict:
     return {"ok": True, "host": host, "sbatch": "HAS_SBATCH" in lines, "partitions": parts}
 
 
+# ------------------------------------------------------------------ nodes --
+
+_nodes = {"at": 0.0, "data": None}
+
+
+def nodes(max_age: float = 60) -> dict:
+    """How busy each GPU group (partition) is, and how many jobs one person may run there at once:
+    {partition: {free, busy, out, total, limit (None = no limit known), mine, mine_waiting}}.
+    One SSH call, remembered for max_age seconds."""
+    if _nodes["data"] is not None and time.time() - _nodes["at"] < max_age:
+        return _nodes["data"]
+    script = """sinfo -h -o 'N|%R|%t|%D' 2>/dev/null
+for p in $(sinfo -h -o '%R' 2>/dev/null | sort -u); do
+  qos=$(scontrol show partition "$p" 2>/dev/null | tr ' ' '\n' | sed -n 's/^QoS=//p' | head -1)
+  echo "L|$p|$(sacctmgr -n -P show qos "$qos" format=maxjobspu 2>/dev/null | head -1)"
+done
+squeue -h -u "$USER" -o 'J|%P|%T' 2>/dev/null
+echo STUDIO_NODES_OK
+"""
+    code, out = transport().run(script, timeout=90)
+    if "STUDIO_NODES_OK" not in out:
+        raise ClusterError("Couldn't ask the cluster how busy it is: " + _last(out))
+    data = {}
+
+    def row(p):
+        return data.setdefault(p, {"free": 0, "busy": 0, "out": 0, "total": 0, "limit": None,
+                                   "mine": 0, "mine_waiting": 0})
+    for line in out.splitlines():
+        parts = line.strip().split("|")
+        if parts[0] == "N" and len(parts) == 4 and parts[3].isdigit():
+            state, n = parts[2].rstrip("*~#$@+").lower(), int(parts[3])
+            r = row(parts[1])
+            # idle = free now; allocated/mixed/finishing = someone's job is on it; anything else is out of order
+            kind = "free" if state == "idle" else \
+                "busy" if state in ("alloc", "allocated", "mix", "mixed", "comp", "completing") else "out"
+            r[kind] += n
+            r["total"] += n
+        elif parts[0] == "L" and len(parts) == 3:
+            row(parts[1])["limit"] = int(parts[2]) if parts[2].isdigit() and int(parts[2]) > 0 else None
+        elif parts[0] == "J" and len(parts) == 3:
+            row(parts[1])["mine_waiting" if parts[2].upper() == "PENDING" else "mine"] += 1
+    _nodes.update(at=time.time(), data=data)
+    return data
+
+
 # ------------------------------------------------------------------- jobs --
 
 def remote_folder(folder: str) -> str:
     return f"{REMOTE_BASE}/{folder}"
 
 
+MAX_GPUS = 10
+
+
 def submit(zip_path: str, folder: str, partition: str, on_line=None) -> str:
-    """Upload, unzip, fetch missing models, sbatch. Returns the Slurm job id."""
+    """Upload, unzip, fetch missing models, sbatch on one GPU. Returns the Slurm job id."""
+    return submit_jobs(zip_path, folder, partition, on_line, 1)[0]
+
+
+def submit_jobs(zip_path: str, folder: str, partition: str, on_line=None, gpus: int = 1) -> list:
+    """Upload, unzip, fetch missing models, then sbatch once per GPU (the copies share the job folder and
+    split the work - server_files/studio_team.py). Returns the Slurm job ids; fewer than asked if the
+    cluster doesn't let one person run that many at once."""
+    gpus = max(1, min(MAX_GPUS, int(gpus or 1)))
     t = transport()
     if not re.fullmatch(r"[A-Za-z0-9_\-.]+", folder) or not re.fullmatch(r"[A-Za-z0-9_\-]+", partition):
         raise ClusterError("Bad job name or partition.")
@@ -279,7 +335,7 @@ cd ~/{REMOTE_BASE} || fail "no ~/{REMOTE_BASE} folder"
 [ -f {folder}.zip ] || fail "the upload didn't arrive ({folder}.zip missing)"
 python3 -m zipfile -e {folder}.zip . || fail "couldn't unzip {folder}.zip"
 cd {folder} || fail "unzipped folder {folder} missing"
-rm -f studio_results.zip
+rm -f studio_results.zip results/progress.json
 echo "[Cluster] Checking the model files (downloads any that are missing - can take a while the first time)"
 # The download runs on the cluster by itself (setsid), so closing Studio or losing
 # the connection doesn't stop it; pressing go again just follows it.
@@ -294,16 +350,31 @@ else
 fi
 tail -n +1 -f download.log --pid="$(cat download.pid)" 2>/dev/null
 grep -q "STUDIO_DL_EXIT=0" download.log || fail "some model files couldn't be downloaded (see above) - press go again to resume"
-echo "[Cluster] Submitting to partition {partition}"
-jid=$(sbatch --parsable --partition={partition} studio_job.sbatch) || fail "sbatch refused the job"
-echo "STUDIO_JOB=${{jid%%;*}}"
+want={gpus}
+jobs=$want
+# How many jobs one person may run at once on this partition (asking for more would only leave them waiting)
+qos=$(scontrol show partition {partition} 2>/dev/null | tr ' ' '\n' | sed -n 's/^QoS=//p' | head -1)
+lim=$(sacctmgr -n -P show qos "$qos" format=maxjobspu 2>/dev/null | head -1)
+if [[ "$lim" =~ ^[0-9]+$ ]] && (( lim > 0 && jobs > lim )); then
+  echo "[Cluster] This cluster lets one person run $lim job(s) at once on {partition}: using $lim GPU job(s) instead of $want"
+  jobs=$lim
+fi
+echo "[Cluster] Submitting to partition {partition} ($jobs GPU job(s))"
+run="r$(date +%s)"
+n=0
+for k in $(seq 1 $jobs); do
+  jid=$(sbatch --parsable --partition={partition} --export=ALL,STUDIO_GPUS=$want,STUDIO_RUN=$run studio_job.sbatch) || break
+  echo "STUDIO_JOB=${{jid%%;*}}"
+  n=$((n + 1))
+done
+[ "$n" -ge 1 ] || fail "sbatch refused the job"
 """
     code, out = t.run(script, on_line=on_line, timeout=6 * 3600)
-    m = re.search(r"STUDIO_JOB=(\d+)", out)
-    if code != 0 or not m:
+    ids = re.findall(r"STUDIO_JOB=(\d+)", out)
+    if code != 0 or not ids:
         why = re.search(r"STUDIO_FAIL: (.*)", out)
         raise ClusterError("Submitting the job failed: " + (why.group(1) if why else _last(out)))
-    return m.group(1)
+    return ids
 
 
 def status(job_id: str, folder: str) -> dict:
@@ -330,13 +401,15 @@ tail -n 12 studio_job_{job_id}.out 2>/dev/null
 
 
 def status_many(jobs: list) -> dict:
-    """Every queued Studio job in one SSH call: {job_id: {state, active, reason, results, last}}."""
+    """Every queued Studio job in one SSH call: {job_id: {state, active, reason, results, last, tail,
+    progress (the job folder's results/progress.json, or None), now (the cluster's clock)}}."""
     jobs = [(str(j), f) for j, f in jobs if re.fullmatch(r"\d+", str(j)) and re.fullmatch(r"[A-Za-z0-9_\-.]+", f)]
     if not jobs:
         return {}
-    lines = []
+    lines = ['echo "NOW|$(date +%s)"']
     for j, f in jobs:
         d = f"~/{REMOTE_BASE}/{f}"
+        lines.append(f'echo "PROG|{j}|$(tr -d "\\n" < {d}/results/progress.json 2>/dev/null)"')
         lines.append(
             f'q=$(squeue -h -j {j} -o "%T;%r" 2>/dev/null | head -1); '
             f'a=$(sacct -n -X -P -j {j} -o State 2>/dev/null | head -1); '
@@ -347,6 +420,17 @@ def status_many(jobs: list) -> dict:
     code, out = transport().run("\n".join(lines) + "\n", timeout=120)
     res = {}
     tails = {}
+    progress = {}
+    now = None
+    for line in out.splitlines():
+        if line.startswith("NOW|"):
+            now = int(line[4:]) if line[4:].strip().isdigit() else None
+        elif line.startswith("PROG|"):
+            _, j, rest = line.split("|", 2)
+            try:
+                progress[j] = json.loads(rest) if rest.strip() else None
+            except ValueError:
+                progress[j] = None
     for line in out.splitlines():
         if line.startswith("TAIL|"):
             _, j, rest = line.split("|", 2)
@@ -361,7 +445,8 @@ def status_many(jobs: list) -> dict:
         qstate, _, reason = q.strip().partition(";")
         st = qstate or (acct.split()[0] if acct.strip() else "FINISHED")
         res[j] = {"state": st.upper(), "active": bool(qstate), "reason": reason.strip(),
-                  "results": results.strip() == "yes", "last": last.strip(), "tail": tails.get(j, [])}
+                  "results": results.strip() == "yes", "last": last.strip(), "tail": tails.get(j, []),
+                  "progress": progress.get(j), "now": now}
     if not res and code != 0:
         raise ClusterError(_last(out))
     return res
@@ -371,9 +456,12 @@ def fetch(folder: str, dest: str):
     transport().get(f"{REMOTE_BASE}/{folder}/studio_results.zip", dest)
 
 
-def cancel(job_id: str):
-    if re.fullmatch(r"\d+", str(job_id)):
+def cancel(job_id):
+    """Cancels one job id, or a list of them (a video on several GPUs)."""
+    ids = [str(j) for j in (job_id if isinstance(job_id, (list, tuple)) else [job_id])
+           if re.fullmatch(r"\d+", str(j))]
+    if ids:
         try:
-            transport().run(f"scancel {job_id}", timeout=60)
+            transport().run(f"scancel {' '.join(ids)}", timeout=60)
         except ClusterError:
             pass

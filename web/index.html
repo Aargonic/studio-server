@@ -291,12 +291,14 @@
                         <label class="field"><span>Address</span><input class="input" id="cl-host" placeholder="cluster.example.edu" autocomplete="off"></label>
                         <label class="field"><span>User name</span><input class="input" id="cl-user" placeholder="your cluster login" autocomplete="off"></label>
                         <label class="field"><span>GPU</span><select class="input" id="cl-partition"></select></label>
+                        <label class="field"><span>How many GPUs</span><select class="input" id="cl-gpus" title="The video's shots are shared out between this many GPUs (one cluster job each). The cluster may allow fewer at once."><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select></label>
                       </div>
                       <div class="st-head">
                         <button class="btn ghost" id="cl-connect" type="button">Connect this PC</button>
                         <button class="btn ghost" id="cl-test" type="button">Test</button>
                         <span class="cl-dot" id="cl-dot"></span><span class="hint" id="cl-status"></span>
                       </div>
+                      <div class="cl-nodes" id="cl-nodes" hidden></div>
                       <span class="hint" id="cl-help">Connect once: a window opens where you type your cluster password (the same one as in PuTTY). Studio never sees or stores it - it adds a key for this PC instead. Then press Test.</span>
                       <div class="cl-quality">
                         <span class="seg-group"><span class="seg-label">Quality</span>

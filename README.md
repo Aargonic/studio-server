@@ -34,6 +34,19 @@ it; it adds a key for this PC, kept in the `cluster` folder). Then press
 - runs `sbatch`, waits, and downloads the clips;
 - adds the voice and puts the video together.
 
+**Several GPUs on one video.** Under **Cluster**, **How many GPUs** (1 to 10)
+shares one video's shots between that many GPUs, whichever GPU type you picked
+and for both Best and Standard quality. Studio sends the job once per GPU; the
+copies work in the same folder and each takes the next piece nobody else has
+started, so nothing is made twice. If a GPU drops out, the others take over its
+pieces. The plan for the shots is still written by one GPU first, so very short
+videos gain little. The cluster may allow fewer at once than you ask for (at
+the moment 6 jobs per person on bigbatch, 1 on biggpu); Studio then uses that
+many and says so in the log. While a video runs, the queue and the phone show
+**about how long is left and when it should be ready**. That estimate starts
+once the shots are planned, begins from typical times and corrects itself as
+pieces finish, so expect it to move in the first minutes.
+
 **Cluster queue.** Each go adds the video to the **Cluster queue** panel on the
 Generate page and sends it to Slurm as its own job, with the job number shown.
 Load the next script and press go again to stack more videos. Slurm runs them

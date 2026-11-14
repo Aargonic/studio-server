@@ -762,6 +762,7 @@ async function startGeneration() {
       mix: GEN.visuals === "server" && QL.quality === "best" && $("#cl-mix").checked,
       presenter: GEN.visuals === "server" && QL.quality === "best" ? $("#cl-presenter").value : "off",
       presenter_look: $("#cl-presenter-look").value,
+      gpus: Number($("#cl-gpus").value) || 1,
       pexels_key: $("#gen-key").value.trim(),
     });
     if (r.queued) {
@@ -1041,6 +1042,10 @@ function initClusterQuality() {
   look.value = recall("studio.clPresenterLook") || "";
   pres.addEventListener("change", () => { store("studio.clPresenter", pres.value); applyClusterQuality(); });
   look.addEventListener("change", () => store("studio.clPresenterLook", look.value));
+  const gpus = $("#cl-gpus");                   // how many GPUs share one video (1-10), remembered
+  if (/^([1-9]|10)$/.test(recall("studio.clGpus") || "")) gpus.value = recall("studio.clGpus");
+  gpus.addEventListener("change", () => store("studio.clGpus", gpus.value));
+  $("#cl-partition").addEventListener("change", () => renderNodes());
   applyClusterQuality();
 }
 
@@ -1077,7 +1082,7 @@ function cqRow(it) {
   li.querySelector(".cq-title").title = `${it.title} · ${it.scenes} scenes · ${it.partition}${job}`;
   li.querySelector(".cq-state").textContent = CQ_LABEL[it.state] || it.state;
   const d = li.querySelector(".cq-detail");
-  d.textContent = (it.error && it.state === "failed" ? `${it.detail}: ${it.error}` : it.detail) + (it.state === "queued" ? "" : job && !String(it.detail).includes("Job") ? job : "");
+  d.textContent = (it.error && it.state === "failed" ? `${it.detail}: ${it.error}` : it.detail) + (it.state === "queued" ? "" : job && !String(it.detail).includes("Job") ? job : "") + (etaText(it) ? ` · ${etaText(it)}` : "");
   d.classList.toggle("err", it.state === "failed");
   const bar = li.querySelector(".cq-bar i");
   if (bar) bar.style.width = `${Math.round((it.progress || 0) * 100)}%`;
@@ -1096,6 +1101,16 @@ function cqRow(it) {
 
 const CQ_STEPS = [["Send", ["new", "sending"]], ["Queue", ["queued"]], ["GPU", ["running"]],
   ["Download", ["downloading"]], ["Finish", ["waiting", "finishing"]]];
+
+// "about 1 h 20 min left · ready around 14:35" for a video running on the cluster (it.eta: when, in seconds)
+function etaText(it) {
+  if (it.state !== "running" || !it.eta) return "";
+  const left = Math.max(0, it.eta - Date.now() / 1000), m = Math.round(left / 60);
+  const span = m < 2 ? "a minute or two" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+  const at = new Date(it.eta * 1000);
+  const day = at.toDateString() === new Date().toDateString() ? "" : at.toLocaleDateString([], { weekday: "short" }) + " ";
+  return `about ${span} left · ready around ${day}${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+}
 
 function ago(t) {
   if (!t) return "";
@@ -1123,7 +1138,8 @@ function cqLead(it) {
   box.querySelector(".l-title").textContent = it.title;
   box.querySelector(".cq-state").textContent = CQ_LABEL[it.state] || it.state;
   box.querySelector(".l-detail").textContent = it.state === "failed" && it.error ? `${it.detail}: ${it.error}` : it.detail;
-  const meta = [it.job_id ? `Slurm job ${it.job_id}` : "", it.partition,
+  const meta = [etaText(it), it.job_id ? `Slurm job ${it.job_id}${it.gpus > 1 ? ` + ${it.gpus - 1} more` : ""}` : "",
+    it.gpus > 1 ? `${it.partition}, ${it.gpus} GPUs` : it.partition,
     `${it.scenes} scene${it.scenes === 1 ? "" : "s"}${it.shots ? `, ${it.shots} shots` : ""}`,
     phaseStart ? `this step: ${ago(phaseStart)}` : "", `added ${ago(it.added)} ago`].filter(Boolean);
   box.querySelector(".l-meta").textContent = meta.join(" · ");
@@ -1208,6 +1224,46 @@ function renderCluster(msg, kind) {
   updateStartState();
 }
 
+// How busy each GPU group is, and how many jobs the cluster lets you run at once there. That limit is
+// also the most GPUs you can pick for one video in that group.
+function renderNodes() {
+  const box = $("#cl-nodes"), gp = $("#cl-gpus"), part = $("#cl-partition").value;
+  const all = (CL.nodes && CL.nodes.nodes) || {};
+  const shown = [...$("#cl-partition").options].map((o) => o.value).filter((k) => all[k]);
+  const cap = Math.max(1, Math.min(CL.nodes?.max_gpus || 10, all[part]?.limit || 10));
+  const want = Math.min(cap, Number(recall("studio.clGpus")) || Number(gp.value) || 1);
+  if (gp.options.length !== cap) fillSelect(gp, Array.from({ length: cap }, (_, k) => ({ value: String(k + 1), label: String(k + 1) })));
+  gp.value = String(want);
+  box.hidden = !shown.length || !CL.state?.connected;
+  box.innerHTML = "";
+  for (const k of shown) {
+    const n = all[k], row = document.createElement("div");
+    row.className = "cl-node" + (k === part ? " on" : "");
+    const mine = n.mine || n.mine_waiting ? ` · yours: ${n.mine} running${n.mine_waiting ? `, ${n.mine_waiting} waiting` : ""}` : "";
+    row.textContent = `${k}: ${n.free} free, ${n.busy} in use, ${n.out} out of order` +
+      ` · you may run ${n.limit ? n.limit : "any number"} at once${mine}`;
+    box.append(row);
+  }
+  if (shown.length) {
+    const foot = document.createElement("div");
+    foot.className = "cl-node-foot";
+    const left = all[part] && all[part].limit ? Math.max(0, all[part].limit - all[part].mine) : null;
+    foot.textContent = (left === null ? "" : `Right now ${left} more job${left === 1 ? "" : "s"} of yours could start on ${part}. `) +
+      `Checked ${new Date(CL.nodes.checked * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. `;
+    const again = document.createElement("a");
+    again.href = "#"; again.textContent = "Check again";
+    again.addEventListener("click", (e) => { e.preventDefault(); loadNodes(true); });
+    foot.append(again);
+    box.append(foot);
+  }
+}
+
+async function loadNodes(refresh) {
+  if (!CL.state?.connected) { renderNodes(); return; }
+  try { CL.nodes = await api("/api/cluster/nodes", { refresh: !!refresh }); } catch { /* keep the last answer */ }
+  renderNodes();
+}
+
 async function loadCluster() {
   try { CL.state = await api("/api/cluster/state"); } catch { return; }
   const st = CL.state;
@@ -1216,6 +1272,7 @@ async function loadCluster() {
   $("#cl-user").value = st.user || "";
   $("#cl-partition").value = st.partition || "bigbatch";
   renderCluster();
+  loadNodes();
 }
 
 async function clusterAction(path, busyText) {
@@ -1229,6 +1286,7 @@ async function clusterAction(path, busyText) {
       renderCluster(`Connected to ${r.user}@${r.host}` + (r.test.host ? ` (${r.test.host})` : "") +
         (r.test.sbatch ? "" : " - but sbatch wasn't found there"), r.test.sbatch ? "" : "bad");
       toast("The cluster answered. Press go to send your video.", "ok", 5000);
+      loadNodes(true);
     } else if (r.opened !== undefined) {
       renderCluster(r.opened ? "Type your password in the window that opened, then press Test." : "");
     } else renderCluster();
@@ -1244,9 +1302,10 @@ function initCluster() {
   $("#cl-connect").addEventListener("click", () => clusterAction("/api/cluster/connect", "Opening the connect window..."));
   $("#cl-test").addEventListener("click", () => clusterAction("/api/cluster/test", "Asking the cluster..."));
   ["#cl-host", "#cl-user", "#cl-partition"].forEach((sel) => $(sel).addEventListener("change", () =>
-    api("/api/cluster/save", clForm()).then((r) => { CL.state = r; renderCluster(); })
+    api("/api/cluster/save", clForm()).then((r) => { CL.state = r; renderCluster(); renderNodes(); })
       .catch((e) => renderCluster(e.message, "bad"))));
   loadCluster();
+  setInterval(() => { if (GEN.visuals === "server" && !document.hidden) loadNodes(); }, 120000);
 }
 
 const SRV = { pack: null, ready: null };

@@ -20,6 +20,11 @@ made on a Slurm GPU cluster, everything else is finished on this PC.
 - `phone_app\` — Android app (Kotlin, no AndroidX UI; WebView of the phone page + JobScheduler notifications,
   QR via Play services code scanner). Build: `gradlew.bat assembleDebug` (SDK from DailyStoic's local.properties,
   JDK 17), copy the APK to `phone_app\StudioServer.apk` — phone.py serves it at `/app.apk`.
+- Several GPUs on one video: `cluster.submit_jobs(..., gpus)` runs `sbatch` once per GPU (capped by the
+  partition QOS `MaxJobsPU`), all in the same job folder with `STUDIO_RUN`/`STUDIO_GPUS`.
+  `server_files\studio_team.py` shares the work out with claim folders, heartbeats and per-item
+  `results/made/` notes, and writes `results/progress.json` (steps, seconds left, GPUs alive), which
+  `cluster.status_many` reads and `cluster_queue._team_state` turns into progress + `eta` for Studio and phone.
 - `server_pack.py` — builds the per-project job zip (`projects\<p>\server\studio_<p>.zip`).
 - `server_files\` — what runs ON the cluster: `studio_job.sbatch`, `run_server.sh`,
   `studio_server_run.py` (ComfyUI runner, skips finished scenes), `studio_quality.py` ("Best" mode:

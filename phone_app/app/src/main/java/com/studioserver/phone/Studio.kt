@@ -136,8 +136,12 @@ object Studio {
             when (state) {
                 "done" -> notify(ctx, id, "Video ready", title)
                 "failed" -> notify(ctx, id, "Video failed", "$title: ${it.optString("detail")}")
-                "running" -> if (before in listOf("new", "sending", "queued"))
-                    notify(ctx, id, "On the GPU", "$title has started on the cluster")
+                "running" -> if (before in listOf("new", "sending", "queued")) {
+                    val gpus = it.optInt("gpus", 1)
+                    notify(ctx, id, if (gpus > 1) "On the GPUs" else "On the GPU",
+                        "$title has started on the cluster" + (if (gpus > 1) ", shared between $gpus GPUs" else "") +
+                            readyAround(it.optDouble("eta", 0.0)))
+                }
             }
         }
         val jobs = data.optJSONArray("jobs")
@@ -153,6 +157,13 @@ object Studio {
             if (state == "error") notify(ctx, id, "Video failed", "$title: ${it.optString("error")}")
         }
         p.edit().putString("seen", now.toString()).apply()
+    }
+
+    /** ". Ready around 14:35" once Studio has an estimate (empty before that). */
+    private fun readyAround(eta: Double): String {
+        if (eta.isNaN() || eta <= 0) return ""
+        val at = java.util.Date((eta * 1000).toLong())
+        return ". Ready around " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(at)
     }
 
     private fun notify(ctx: Context, id: String, title: String, text: String) {
