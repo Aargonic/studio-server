@@ -452,6 +452,8 @@ def phone_status() -> dict:
                                       "stage", "takes",
                                       "submitted", "running_since", "updated", "continues")}
         row["tail"] = [l[:200] for l in ((it.get("cluster_tail") if on_gpu else it.get("log")) or [])[-12:]]
+        # each Slurm job of the video (one per GPU) and what it's doing right now
+        row["gpu_jobs"] = (it.get("gpu_jobs") or []) if it["state"] in ("running", "queued") else []
         row["final"] = os.path.basename(it["final"]) if it.get("final") else None
         if it["state"] == "done" and it.get("final") and os.path.isfile(it["final"]):
             row["watch"] = {"id": it["id"], "mb": round(os.path.getsize(it["final"]) / 1e6)}

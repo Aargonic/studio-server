@@ -375,6 +375,23 @@ def _top_up(x: dict, st: dict):
     _update(x["id"], job_ids=ids, job_id=ids[0], gpus=len(ids), topups=x.get("topups", 0) + 1)
 
 
+WAIT_WHY = {"Priority": "others are ahead in the line", "Resources": "every GPU is busy",
+            "QOSMaxJobsPerUserLimit": "you already have as many jobs running as the cluster allows",
+            "QOSMaxGRESPerUser": "you already have as many GPUs as the cluster allows"}
+
+
+def _job_now(job_id: str, s: dict) -> dict:
+    """One Slurm job of a video (one GPU), for the phone: is it working or waiting, and on what."""
+    if s["state"] == "PENDING":
+        why = WAIT_WHY.get(s.get("reason") or "", "")
+        return {"id": job_id, "state": "waiting", "doing": "Waiting for a GPU" + (f" - {why}" if why else ""),
+                "tail": []}
+    m = re.search(r"Step \d+/\d+: (.*)", s.get("last") or "")
+    doing = m.group(1) if m else re.sub(r"^\[[\d:]+\]\s*", "", s.get("last") or "") or "starting up"
+    return {"id": job_id, "state": "working", "doing": doing[:120],
+            "tail": [l[:200] for l in (s.get("tail") or [])[-8:]]}
+
+
 def _team_state(x: dict, states: dict):
     """One picture of a video that may be running as several Slurm jobs (one per GPU)."""
     ids = _ids(x)
@@ -395,6 +412,7 @@ def _team_state(x: dict, states: dict):
     out["bad_node"] = bool(bad)
     out["bad_ids"] = bad
     out["alive_ids"] = [j for j, s in sts if s["active"]]
+    out["now"] = [_job_now(j, s) for j, s in sts if s["active"]]
     lasts = [s.get("last", "") for s in running + ended if s.get("last")]
     out["last"] = max(lasts, key=lambda l: l[:10]) if lasts else ""
     lines = [l for s in running for l in s.get("tail", [])]
@@ -445,7 +463,7 @@ def _watcher():
                     _top_up(x, st)
                     if not st["running"]:
                         why = f" ({st['reason']})" if st.get("reason") and st["reason"] != "None" else ""
-                        _update(x["id"], state="queued", gpus_running=0, eta=None,
+                        _update(x["id"], state="queued", gpus_running=0, eta=None, gpu_jobs=st["now"],
                                 detail=(f"Job {x['job_id']} is queued for a GPU{why}" if st["jobs"] == 1
                                         else f"{st['jobs']} jobs are queued, one per GPU{why}"))
                     else:
@@ -454,7 +472,7 @@ def _watcher():
                         who = f"Job {x['job_id']}" if st["jobs"] == 1 else \
                             f"{st['running']} of {st['jobs']} GPUs working"
                         _update(x["id"], state="running", progress=p, detail=f"{who}: {d}",
-                                gpus_running=st["running"], eta=st["eta"],
+                                gpus_running=st["running"], eta=st["eta"], gpu_jobs=st["now"],
                                 cluster_tail=st.get("tail", [])[-12:], **extra)
                     continue
                 if st["story"] and not st["results"]:

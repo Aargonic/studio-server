@@ -78,6 +78,7 @@ pre { margin: 6px 0 0; background: var(--inset); border-radius: 12px; padding: 1
 footer { text-align: center; color: var(--faint); font-size: 12px; margin-top: 18px; }
 .getapp { display: block; text-align: center; background: linear-gradient(165deg, #8163ff, #5f41e6); color: #fff;
   text-decoration: none; border-radius: 20px; padding: 14px; font-weight: 600; margin-top: 18px; }
+.getapp[hidden] { display: none; }
 .getapp small { display: block; font-weight: 400; opacity: .8; font-size: 12px; margin-top: 2px; }
 button.watch { display: block; width: 100%; margin-top: 12px; border: 0; border-radius: 14px; padding: 12px;
   font: inherit; font-weight: 600; color: #fff; background: linear-gradient(165deg, #8163ff, #5f41e6); }
@@ -92,6 +93,19 @@ button.watch small { font-weight: 400; opacity: .8; margin-left: 6px; }
 #player video { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: #000; }
 #player .note { color: #b9b4dd; font-size: 12px; text-align: center; padding: 8px 12px 14px; }
 @media (orientation: landscape) { #player .bar-top { padding: 4px 12px; } #player .note { display: none; } }
+button.more { display: block; margin: 10px 0 0; padding: 4px 0; background: none; border: 0; color: var(--accent);
+  font: inherit; font-size: 14px; }
+.jobs { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 4px; }
+.jobs h3 { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin: 10px 0 2px; }
+details.job { margin-top: 0; border-bottom: 1px solid var(--line); }
+details.job:last-child { border-bottom: 0; }
+details.job summary { color: var(--text); padding: 10px 0; list-style: none; display: flex; gap: 10px; align-items: flex-start; }
+details.job summary::-webkit-details-marker { display: none; }
+details.job summary .dot { margin-top: 7px; }
+details.job summary div { flex: 1; min-width: 0; }
+details.job summary small { display: block; color: var(--muted); font-size: 12px; }
+details.job summary em { font-style: normal; color: var(--accent); font-size: 12px; flex: none; margin-top: 2px; }
+details.job pre { margin: 0 0 10px; }
 button.refresh { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 999px;
   padding: 6px 12px; font: inherit; font-size: 12px; }
 </style>
@@ -109,6 +123,7 @@ button.refresh { background: none; border: 1px solid var(--line); color: var(--m
   <video id="player-video" controls playsinline preload="metadata"></video>
   <div class="note" id="player-note"></div>
 </div>
+<a class="getapp" id="updateapp" href="/app.apk" hidden>Update the Studio app<small id="updateapp-note"></small></a>
 <a class="getapp" id="openapp" href="#" hidden>Open in the Studio app<small>Connects the app to this PC in one tap</small></a>
 <a class="getapp" id="getapp" href="/app.apk" hidden>Get the Android app<small>Notifications when a video is ready</small></a>
 <footer><button class="refresh" id="refresh" type="button">Refresh</button>
@@ -123,8 +138,17 @@ const LABEL = { new: "Waiting", sending: "Sending", queued: "Queued", running: "
 const STEPS = [["Send", ["new", "sending"]], ["Queue", ["queued"]], ["GPU", ["running"]],
   ["Download", ["downloading"]], ["Finish", ["waiting", "finishing"]]];
 const ACTIVE = (x) => !["done", "failed", "cancelled"].includes(x.state);
-let lastOk = 0, logOpen = false;
+let lastOk = 0, lastData = null;
+const opened = new Set(), closed = new Set();   // videos you opened / closed by hand (the first running one starts open)
+const openLogs = new Set();                     // logs you opened, so they stay open when the page redraws
 const IN_APP = navigator.userAgent.includes("StudioServerApp");
+const APP_V = (navigator.userAgent.match(/StudioServerApp\/([\d.]+)/) || [])[1] || "0";
+// is version a older than b? ("1.4" < "1.5", "1.9" < "1.10")
+function older(a, b) {
+  const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0);
+  return false;
+}
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
 
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -146,6 +170,21 @@ function etaLine(it, now) {
   return `About ${dur(Math.max(60, it.eta - now))} left · ${it.stage === "storyboard" ? "storyboard" : "ready"} around ${day}${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
 }
 
+// Each Slurm job of a video (one per GPU): working or waiting, what on, and its own log when tapped
+function gpuJobs(it) {
+  const js = it.gpu_jobs || [];
+  if (!js.length) return "";
+  return `<div class="jobs"><h3>${js.length === 1 ? "Its job on the cluster" : `Its ${js.length} jobs on the cluster · one per GPU`}</h3>` + js.map((j, k) => {
+    const key = `${it.id}:${j.id}`, log = j.tail && j.tail.length;
+    return `<details class="job" data-key="${esc(key)}" ${openLogs.has(key) ? "open" : ""}>
+      <summary><i class="dot ${j.state === "working" ? "on" : "wait"}"></i>
+        <div>${esc(j.doing)}<small>GPU ${k + 1} · job ${esc(j.id)} · ${j.state === "working" ? "working" : "in the line"}</small></div>
+        ${log ? `<em>Log</em>` : ""}</summary>
+      ${log ? `<pre>${esc(j.tail.join("\n"))}</pre>` : ""}
+    </details>`;
+  }).join("") + `</div>`;
+}
+
 function leadCard(it, now) {
   const steps = it.stage === "storyboard" || it.state === "review"
     ? [...STEPS.slice(0, 3), ["Storyboard", ["review"]], ...STEPS.slice(3)] : STEPS;
@@ -165,7 +204,9 @@ function leadCard(it, now) {
     <div class="detail ${it.state === "failed" ? "err" : ""}">${esc(detail)}</div>
     ${etaLine(it, now) ? `<div class="eta">${esc(etaLine(it, now))}</div>` : ""}
     <div class="meta">${esc(meta.join(" · "))}</div>
-    ${it.tail && it.tail.length ? `<details ${logOpen ? "open" : ""} id="log"><summary>Live log</summary><pre>${esc(it.tail.join("\n"))}</pre></details>` : ""}
+    ${gpuJobs(it)}
+    ${!(it.gpu_jobs || []).length && it.tail && it.tail.length ? `<details ${openLogs.has(it.id + ":log") ? "open" : ""} data-key="${esc(it.id)}:log"><summary>Live log</summary><pre>${esc(it.tail.join("\n"))}</pre></details>` : ""}
+    <button class="more" type="button" data-toggle="${esc(it.id)}">Show less</button>
   </div>`;
 }
 
@@ -187,6 +228,7 @@ function rowCard(it, now) {
     ${["running", "finishing"].includes(it.state) ? `<div class="bar small-bar"><i style="width:${pct}%"></i></div>` : ""}
     <div class="meta">${esc([etaLine(it, now), it.job_id ? `job ${it.job_id}` : "", when].filter(Boolean).join(" · "))}</div>
     ${watchBtn(it.watch, it.title)}
+    ${ACTIVE(it) ? `<button class="more" type="button" data-toggle="${esc(it.id)}">${(it.gpu_jobs || []).length > 1 ? `Show its ${it.gpu_jobs.length} jobs` : "Show details"}</button>` : ""}
   </div>`;
 }
 
@@ -213,18 +255,37 @@ function render(d) {
   if (d.jobs && d.jobs.length) html += `<h2>On this PC</h2>` + d.jobs.map(localCard).join("");
   if (q.length) {
     html += `<h2>Cluster queue</h2>`;
-    if (lead) html += leadCard(lead, now);
-    html += q.filter((x) => x !== lead).map((x) => rowCard(x, now)).join("");
+    // every video still going can be opened into the full view; the oldest one starts open
+    const isOpen = (x) => ACTIVE(x) && (x === lead ? !closed.has(x.id) : opened.has(x.id));
+    if (lead) html += isOpen(lead) ? leadCard(lead, now) : rowCard(lead, now);
+    html += q.filter((x) => x !== lead).map((x) => (isOpen(x) ? leadCard(x, now) : rowCard(x, now))).join("");
   }
   if (!html) html = `<div class="empty"><b>Nothing running</b>Videos you send from Studio will show up here.</div>`;
+  lastData = d;
   $("#main").innerHTML = html;
-  const log = $("#log");
-  if (log) {
-    log.addEventListener("toggle", () => (logOpen = log.open));
-    const pre = log.querySelector("pre"); pre.scrollTop = pre.scrollHeight;
-  }
+  document.querySelectorAll("#main details[data-key]").forEach((el) => {
+    const pre = el.querySelector("pre");
+    if (pre) pre.scrollTop = pre.scrollHeight;
+    el.addEventListener("toggle", () => {
+      if (el.open) openLogs.add(el.dataset.key); else openLogs.delete(el.dataset.key);
+      if (el.open && pre) pre.scrollTop = pre.scrollHeight;
+    });
+  });
+  // The two app boxes are for a phone's browser (that's how the app is installed and connected).
+  // Inside the app there is nothing at the bottom, unless this PC has a newer app than the one installed.
   $("#getapp").hidden = !(d.apk && IS_ANDROID && !IN_APP);
-  $("#openapp").hidden = $("#getapp").hidden;       // Android browser only, like the download
+  $("#openapp").hidden = $("#getapp").hidden;
+  const up = $("#updateapp");
+  up.hidden = !(IN_APP && d.apk && d.apk_version && older(APP_V, d.apk_version));
+  if (!up.hidden) {
+    const u = new URL("/app.apk", location.href);
+    if (KEY) u.searchParams.set("k", KEY);
+    // The app opens anything that isn't Studio's own address in the phone's browser, which can download
+    // the file. Apps before 1.5 only know that rule, so for them the address is written a second way.
+    if (older(APP_V, "1.5")) u.username = "app";
+    up.href = u.href;
+    $("#updateapp-note").textContent = `Version ${d.apk_version} is on your PC - tap to download it, then open the file`;
+  }
   const b = $("#banner");
   b.hidden = d.connected !== false;
   b.textContent = "Studio isn't connected to the cluster. Open Studio on your PC to check.";
@@ -259,6 +320,14 @@ function closePlayer() {
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 $("#main").addEventListener("click", async (e) => {
+  const t = e.target.closest("[data-toggle]");
+  if (t && lastData) {                           // open a video into the full view, or close it again
+    const id = t.dataset.toggle, wasOpen = !!t.closest(".card.lead");
+    (wasOpen ? opened : closed).delete(id);
+    (wasOpen ? closed : opened).add(id);
+    render(lastData);
+    return;
+  }
   const b = e.target.closest("[data-watch]");
   if (!b) return;
   const v = $("#player-video"), note = $("#player-note"), me = ++watching;

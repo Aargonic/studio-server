@@ -21,7 +21,11 @@ made on a Slurm GPU cluster, everything else is finished on this PC.
   shot kinds ai / diagram / stock / own (`pc_shots.py` makes the non-AI ones after narration).
 - `phone_app\` — Android app (Kotlin, no AndroidX UI; WebView of the phone page + JobScheduler notifications,
   QR via Play services code scanner). Build: `gradlew.bat assembleDebug` (SDK from DailyStoic's local.properties,
-  JDK 17), copy the APK to `phone_app\StudioServer.apk` — phone.py serves it at `/app.apk`.
+  JDK 17), copy the APK to `phone_app\StudioServer.apk` — phone.py serves it at `/app.apk` — and write its
+  versionName into `phone_app\StudioServer.version` (both gitignored). The app puts its version in the WebView
+  user agent (`StudioServerApp/<version>`); the page shows "Update the Studio app" only inside an older app.
+- Phone page: any video still going opens into the full card; `gpu_jobs` (from `cluster_queue._job_now`, one
+  entry per active Slurm job: working/waiting, what on, its log tail) lists each GPU's job.
 - Several GPUs on one video: `cluster.submit_jobs(..., gpus)` runs `sbatch` once per GPU (capped by the
   partition QOS `MaxJobsPU`), all in the same job folder with `STUDIO_RUN`/`STUDIO_GPUS`.
   `server_files\studio_team.py` shares the work out with claim folders, heartbeats and per-item

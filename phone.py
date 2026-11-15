@@ -34,6 +34,17 @@ SETTINGS = os.path.join(ROOT, "phone_settings.json")
 PAGE = os.path.join(ROOT, "web", "phone.html")
 ICON = os.path.join(ROOT, "web", "studio.ico")
 APK = os.path.join(ROOT, "phone_app", "StudioServer.apk")   # the Android app (built from phone_app\)
+APK_VERSION = os.path.join(ROOT, "phone_app", "StudioServer.version")   # its version, e.g. 1.5 (written when built)
+
+
+def _apk_version() -> str:
+    """The version of the app this PC hands out; the page offers an update to an app that is older."""
+    try:
+        with open(APK_VERSION, encoding="utf-8") as f:
+            v = f.read().strip()
+        return v if re.fullmatch(r"\d+(\.\d+){0,3}", v) else ""
+    except OSError:
+        return ""
 COOKIE = "studio_phone"
 DEFAULTS = {"enabled": True, "port": 7881, "token": "", "remote": False}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -367,6 +378,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/status":
                 data = _state["status"]() if _state["status"] else {}
                 data["apk"] = os.path.isfile(APK)
+                data["apk_version"] = _apk_version() if data["apk"] else ""
                 data["links"] = bases()      # the app remembers these and uses whichever one answers
                 return self._send(200, json.dumps(data).encode(), "application/json", extra)
             # Watching a finished video (still view-only: GET, with the key). ?q=full = the original file;

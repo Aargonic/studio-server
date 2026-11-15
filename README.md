@@ -148,8 +148,12 @@ the long cluster run. Needs a free Pexels key from pexels.com/api.
 
 **On your phone.** Click the **Phone** pill at the top right of Studio and scan
 the QR code with your phone (on the same Wi-Fi as this PC). The page shows the
-cluster queue, the first video's steps and live log, and any video being
-made on this PC, updating every 10 seconds. Add it to your home screen to open
+cluster queue and any video being made on this PC, updating every 10 seconds.
+The oldest video still going is shown in full (steps, percentage, time left);
+tap **Show details** (or **Show its 4 jobs**) on any other one to open it the
+same way, and **Show less** to close it. An opened video lists each of its
+jobs on the cluster, one per GPU: what that GPU is working on right now, or
+that it is still waiting in the line and why. Tap a job to see its own log. Add it to your home screen to open
 it like an app: on iPhone, Share → **Add to Home Screen**; on Android, ⋮ →
 **Add to Home screen**. It only shows progress, so nothing can be started or
 cancelled from it, and it only opens with the secret link in the QR code.
@@ -198,9 +202,17 @@ checks about every 15 minutes, and only while the phone can reach this PC. The
 app remembers all of this PC's addresses and uses whichever answers, so it
 moves between home Wi-Fi and mobile data by itself once **Reach from
 anywhere** is on (open the app once at home after switching that on). **App settings** at the bottom of the page turns
-notifications off, scans a new code, or forgets this PC. To rebuild the app
-after changing it: `cd phone_app`, then `gradlew.bat assembleDebug`, and copy
-`app\build\outputs\apk\debug\app-debug.apk` to `phone_app\StudioServer.apk`.
+notifications off, scans a new code, or forgets this PC. The two big boxes
+(**Open in the Studio app**, **Get the Android app**) only appear in the
+phone's browser. Inside the app the bottom of the page stays empty, unless
+this PC has a newer version of the app than the one on the phone: then one
+box, **Update the Studio app**, appears. Tap it, let the browser download the
+file, and open it to install over the old one. To rebuild the app
+after changing it: raise `versionName` in `phone_app\app\build.gradle.kts`,
+`cd phone_app`, then `gradlew.bat assembleDebug`, copy
+`app\build\outputs\apk\debug\app-debug.apk` to `phone_app\StudioServer.apk`
+and put the new version number (for example `1.5`) in
+`phone_app\StudioServer.version`.
 
 **Presenter.** With **Best** quality, the **Presenter** list on the start card
 adds a person talking to the camera, lip-synced to the narration: for the first

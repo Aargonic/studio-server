@@ -98,14 +98,17 @@ class MainActivity : Activity() {
         w.setBackgroundColor(SHELL)
         w.settings.javaScriptEnabled = true
         w.settings.domStorageEnabled = true
-        w.settings.userAgentString = w.settings.userAgentString + " StudioServerApp/1.0"
+        // the page reads the version from here, and offers an update when the PC has a newer app
+        val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "1.0"
+        w.settings.userAgentString = w.settings.userAgentString + " StudioServerApp/" + version
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
                 if (url.scheme == "studioapp") {
                     showSettings(); return true
                 }
-                if (!url.toString().startsWith(link.base)) {      // anything else opens in the browser
+                // the app's own update file and anything that isn't Studio open in the browser
+                if (url.path == "/app.apk" || !url.toString().startsWith(link.base)) {
                     startActivity(Intent(Intent.ACTION_VIEW, url)); return true
                 }
                 return false
