@@ -60,7 +60,7 @@ made on a Slurm GPU cluster, everything else is finished on this PC.
 - Never print or copy the private key; don't run `scancel`/destructive remote commands without asking.
 
 ## Working here
-- Git repo on `main`, local only (no remote). `core.autocrlf=false` on purpose: files are LF and the
+- Git repo on `main`; remote `origin` = github.com/Aargonic/studio-server (push after committing). `core.autocrlf=false` on purpose: files are LF and the
   `.sh`/`.sbatch` files must stay LF for the cluster. Commit after each working change. There are no automated tests. Test cluster changes against a simulated/stand-in cluster,
   and tell the user plainly what has not been run on the real cluster.
 - The user is not a programmer: explain results in plain words, give exact steps to try them.
