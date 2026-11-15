@@ -79,6 +79,19 @@ footer { text-align: center; color: var(--faint); font-size: 12px; margin-top: 1
 .getapp { display: block; text-align: center; background: linear-gradient(165deg, #8163ff, #5f41e6); color: #fff;
   text-decoration: none; border-radius: 20px; padding: 14px; font-weight: 600; margin-top: 18px; }
 .getapp small { display: block; font-weight: 400; opacity: .8; font-size: 12px; margin-top: 2px; }
+button.watch { display: block; width: 100%; margin-top: 12px; border: 0; border-radius: 14px; padding: 12px;
+  font: inherit; font-weight: 600; color: #fff; background: linear-gradient(165deg, #8163ff, #5f41e6); }
+button.watch.plain { background: none; border: 1px solid var(--line); color: var(--muted); font-weight: 400; margin-top: 8px; padding: 9px; font-size: 13px; }
+button.watch small { font-weight: 400; opacity: .8; margin-left: 6px; }
+#player { position: fixed; inset: 0; z-index: 50; background: #000; display: flex; flex-direction: column; }
+#player[hidden] { display: none; }
+#player .bar-top { display: flex; align-items: center; gap: 10px; padding: 10px 12px; color: #eceaff; font-size: 14px; }
+#player .bar-top span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#player .bar-top button { background: rgba(255,255,255,.14); color: #fff; border: 0; border-radius: 999px;
+  padding: 8px 16px; font: inherit; font-size: 14px; }
+#player video { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: #000; }
+#player .note { color: #b9b4dd; font-size: 12px; text-align: center; padding: 8px 12px 14px; }
+@media (orientation: landscape) { #player .bar-top { padding: 4px 12px; } #player .note { display: none; } }
 button.refresh { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 999px;
   padding: 6px 12px; font: inherit; font-size: 12px; }
 </style>
@@ -91,6 +104,11 @@ button.refresh { background: none; border: 1px solid var(--line); color: var(--m
 </header>
 <div class="banner" id="banner" hidden></div>
 <main id="main"></main>
+<div id="player" hidden>
+  <div class="bar-top"><span id="player-title"></span><button id="player-close" type="button">Close</button></div>
+  <video id="player-video" controls playsinline preload="metadata"></video>
+  <div class="note" id="player-note"></div>
+</div>
 <a class="getapp" id="openapp" href="#" hidden>Open in the Studio app<small>Connects the app to this PC in one tap</small></a>
 <a class="getapp" id="getapp" href="/app.apk" hidden>Get the Android app<small>Notifications when a video is ready</small></a>
 <footer><button class="refresh" id="refresh" type="button">Refresh</button>
@@ -151,6 +169,14 @@ function leadCard(it, now) {
   </div>`;
 }
 
+// A "Watch" button on a finished video. The video plays from your PC, in the page.
+function watchBtn(w, title) {
+  if (!w) return "";
+  const big = w.mb > 60;      // big videos are watched as a phone-size copy; the original is the second button
+  return `<button class="watch" type="button" data-watch="${esc(w.id)}" data-title="${esc(title)}">▶ Watch<small>${big ? "phone size" : `${w.mb} MB`}</small></button>`
+    + (big ? `<button class="watch plain" type="button" data-watch="${esc(w.id)}" data-full="1" data-title="${esc(title)}">Watch in full quality<small>${w.mb >= 1000 ? (w.mb / 1000).toFixed(1) + " GB" : w.mb + " MB"} - best on Wi-Fi</small></button>` : "");
+}
+
 function rowCard(it, now) {
   const pct = Math.round((it.progress || 0) * 100);
   const detail = it.state === "failed" && it.error ? `${it.detail}: ${it.error}` : it.detail;
@@ -160,6 +186,7 @@ function rowCard(it, now) {
     <div class="detail ${it.state === "failed" ? "err" : ""}">${esc(detail)}</div>
     ${["running", "finishing"].includes(it.state) ? `<div class="bar small-bar"><i style="width:${pct}%"></i></div>` : ""}
     <div class="meta">${esc([etaLine(it, now), it.job_id ? `job ${it.job_id}` : "", when].filter(Boolean).join(" · "))}</div>
+    ${watchBtn(it.watch, it.title)}
   </div>`;
 }
 
@@ -173,6 +200,7 @@ function localCard(j) {
     <div class="big"><div class="bar"><i style="width:${pct}%"></i></div><div class="pct">${pct}<small>%</small></div></div>
     <div class="detail ${j.error ? "err" : ""}">${esc(j.error || j.detail)}</div>
     <div class="meta">${esc(eta)}working for ${esc(dur(j.elapsed))}</div>
+    ${watchBtn(j.watch, j.title)}
     <ul class="stages">${j.stages.map((s) => `<li class="${s.state}"><i class="dot ${s.state === "active" ? "wait" : ""}"></i>${esc(s.label)}${s.state === "active" && s.progress ? ` · ${Math.round(s.progress * 100)}%` : ""}</li>`).join("")}</ul>
   </div>`;
 }
@@ -220,6 +248,50 @@ async function load() {
 // (The key stays in the address: iPhones give home-screen apps their own cookies,
 // so the saved icon needs the key in its link.)
 $("#refresh").addEventListener("click", load);
+// Watching: the player sits outside the list (which is redrawn every 10 seconds), so it keeps playing
+const KEY = new URLSearchParams(location.search).get("k") || "";
+let watching = 0;          // changes whenever the player is opened or closed, so old waits stop
+function closePlayer() {
+  watching++;
+  const v = $("#player-video");
+  v.pause(); v.removeAttribute("src"); v.load();
+  $("#player").hidden = true;
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+$("#main").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-watch]");
+  if (!b) return;
+  const v = $("#player-video"), note = $("#player-note"), me = ++watching;
+  const q = [b.dataset.full ? "q=full" : "", KEY ? `k=${encodeURIComponent(KEY)}` : ""].filter(Boolean).join("&");
+  const id = encodeURIComponent(b.dataset.watch);
+  if (IN_APP) v.setAttribute("controlsList", "nofullscreen nodownload");   // the app shows it full-window instead
+  $("#player-title").textContent = b.dataset.title;
+  note.textContent = "Getting it ready…";
+  $("#player").hidden = false;
+  // A big video is first made into a phone-size copy on the PC (once); wait for that, showing how far it is
+  for (;;) {
+    let d;
+    try { d = await (await fetch(`/api/video/${id}${q ? "?" + q : ""}`, { cache: "no-store", credentials: "same-origin" })).json(); }
+    catch { d = { retry: true }; }
+    if (me !== watching) return;
+    if (d.error) { note.textContent = d.error; return; }
+    if (d.ready) {
+      note.textContent = `Playing from your PC · ${d.mb} MB in all if you watch it through. Turn the phone sideways for a bigger picture.`;
+      break;
+    }
+    note.textContent = d.retry ? "Can't reach Studio - trying again…"
+      : `Your PC is making a phone-size copy: ${d.pct || 0}% (only the first time for each video)`;
+    await wait(2000);
+    if (me !== watching) return;
+  }
+  v.src = `/video/${id}.mp4${q ? "?" + q : ""}`;
+  v.play().catch(() => { note.textContent += " Tap play to start."; });
+});
+$("#player-close").addEventListener("click", closePlayer);
+$("#player-video").addEventListener("error", () => {
+  if ($("#player").hidden) return;
+  $("#player-note").textContent = "The video couldn't be played. It may have been moved or deleted on the PC.";
+});
 $("#appset").hidden = !IN_APP;
 $("#openapp").href = "studioserver://connect?u=" + encodeURIComponent(location.href);
 $("#appset").addEventListener("click", () => { location.href = "studioapp://settings"; });

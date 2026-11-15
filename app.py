@@ -453,6 +453,8 @@ def phone_status() -> dict:
                                       "submitted", "running_since", "updated", "continues")}
         row["tail"] = [l[:200] for l in ((it.get("cluster_tail") if on_gpu else it.get("log")) or [])[-12:]]
         row["final"] = os.path.basename(it["final"]) if it.get("final") else None
+        if it["state"] == "done" and it.get("final") and os.path.isfile(it["final"]):
+            row["watch"] = {"id": it["id"], "mb": round(os.path.getsize(it["final"]) / 1e6)}
         queue.append(row)
     with JOBS_LOCK:
         jobs = [j for j in JOBS.values() if j.kind == "generate"]
@@ -466,9 +468,98 @@ def phone_status() -> dict:
             "id": d["id"], "title": re.sub(r"_\d{8}-\d{6}$", "", pid).replace("_", " ") or "Video",
             "status": d["status"], "progress": d["progress"], "detail": d["detail"], "error": d["error"],
             "elapsed": d["elapsed"], "eta": d["eta"], "paused": d["paused"],
+            "watch": {"id": "job_" + d["id"], "mb": round(os.path.getsize(j.result["path"]) / 1e6)}
+            if j.status == "done" and isinstance(j.result, dict) and os.path.isfile(j.result.get("path") or "")
+            else None,
             "stages": [{"label": x["label"], "state": x["state"], "progress": round(x["progress"], 3)}
                        for x in d["stages"]]})
     return {"time": time.time(), "connected": cluster.state()["connected"], "queue": queue, "jobs": local}
+
+
+PHONE_COPIES = os.path.join(WORKSPACE, "phone_copies")
+PHONE_SMALL_ENOUGH = 60e6       # a video under 60 MB is sent as it is
+_phone_copies = {}              # copy path -> {"pct": 0-100, "error": str | None} while it's being made
+_phone_copies_lock = threading.Lock()
+
+
+def _make_phone_copy(src: str, out: str, state: dict):
+    """720p, about 2.5 Mbit/s: a tenth or less of a finished video's size, fine on a phone screen."""
+    tmp = out + ".part.mp4"
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", src],
+                           capture_output=True, text=True, timeout=120, creationflags=et.NO_WINDOW)
+        total = float((r.stdout or "0").strip() or 0)
+        p = subprocess.Popen(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", src, "-vf", "scale=-2:720",
+                              "-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-maxrate", "2500k",
+                              "-bufsize", "5000k", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+                              "-movflags", "+faststart", "-progress", "pipe:1", tmp],
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, creationflags=et.NO_WINDOW)
+        for line in p.stdout:
+            if line.startswith("out_time_ms=") and total > 0:
+                try:
+                    state["pct"] = max(state["pct"], min(99, int(int(line.split("=")[1]) / 1e6 / total * 100)))
+                except ValueError:
+                    pass
+        if p.wait() != 0 or not os.path.isfile(tmp):
+            raise RuntimeError("ffmpeg couldn't make the phone-size copy")
+        os.replace(tmp, out)
+        # keep the 6 newest copies
+        olds = sorted((os.path.join(PHONE_COPIES, f) for f in os.listdir(PHONE_COPIES) if f.endswith(".mp4")
+                       and not f.endswith(".part.mp4")), key=os.path.getmtime, reverse=True)
+        for f in olds[6:]:
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+    except Exception as e:  # noqa: BLE001 - shown on the phone
+        state["error"] = str(e)[:200]
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    finally:
+        if not state.get("error"):
+            with _phone_copies_lock:
+                _phone_copies.pop(out, None)
+
+
+def phone_video(vid: str, full: bool = False) -> dict | None:
+    """What the phone needs to watch a finished video: {"path": file}, or {"pct": n} while a phone-size copy
+    is being made (started by the first request), or {"error": ...}; None if there's no such video."""
+    src = _phone_video_file(vid)
+    if not src:
+        return None
+    if full or os.path.getsize(src) <= PHONE_SMALL_ENOUGH:
+        return {"path": src}
+    import hashlib
+    os.makedirs(PHONE_COPIES, exist_ok=True)
+    out = os.path.join(PHONE_COPIES, hashlib.sha1(f"{src}|{os.path.getmtime(src)}|{os.path.getsize(src)}"
+                                                  .encode("utf-8")).hexdigest()[:16] + ".mp4")
+    if os.path.isfile(out):
+        return {"path": out}
+    with _phone_copies_lock:
+        state = _phone_copies.get(out)
+        if state and state.get("error"):
+            _phone_copies.pop(out)                     # show the error once; asking again tries again
+            return {"error": state["error"]}
+        if not state:
+            state = _phone_copies[out] = {"pct": 0, "error": None}
+            threading.Thread(target=_make_phone_copy, args=(src, out, state), daemon=True).start()
+    return {"pct": state["pct"]}
+
+
+def _phone_video_file(vid: str) -> str | None:
+    """The finished video the phone asks to watch: a cluster-queue entry's id, or "job_<id>" for one made here."""
+    if vid.startswith("job_"):
+        with JOBS_LOCK:
+            j = JOBS.get(vid[4:])
+        path = (j.result or {}).get("path") if j is not None and j.kind == "generate" and j.status == "done" \
+            and isinstance(j.result, dict) else None
+    else:
+        with cluster_queue.LOCK:
+            it = next((x for x in cluster_queue._load() if x["id"] == vid), None)
+        path = it.get("final") if it and it["state"] == "done" else None
+    return path if path and path.lower().endswith(".mp4") and os.path.isfile(path) else None
 
 
 # Opening Studio when Windows starts: a normal shortcut in your Startup folder (same as the desktop one)
@@ -2310,7 +2401,7 @@ def create_server(preferred_port: int = 7860):
         comfy_launcher.autostart(COMFYUI_URL)   # starts ComfyUI if it isn't running yet
     # Cluster queue: keeps checking the cluster and finishing videos as they come back
     cluster_queue.start(PROJECTS, start_cluster_finish, JOBS, cancel_job)
-    phone.start(phone_status)      # view-only progress page for your phone (port 7881)
+    phone.start(phone_status, phone_video)      # view-only progress page for your phone (port 7881)
     return server, f"http://127.0.0.1:{port}"
 
 

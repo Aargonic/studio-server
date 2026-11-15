@@ -284,6 +284,51 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    def _video(self, vid: str, full: bool):
+        """Streams a finished video, whole or the part the player asks for (Range), so seeking works."""
+        fn = _state.get("video")
+        info = fn(vid, full) if fn and re.fullmatch(r"[A-Za-z0-9_\-]{1,40}", vid or "") else None
+        path = (info or {}).get("path")
+        if not path or not os.path.isfile(path):
+            return self._send(404, b"That video isn't there any more.", "text/plain")
+        size = os.path.getsize(path)
+        start, end, code = 0, size - 1, 200
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", (self.headers.get("Range") or "").strip())
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                start = int(m.group(1))
+                end = min(size - 1, int(m.group(2))) if m.group(2) else size - 1
+            else:                                   # "bytes=-500": the last 500 bytes
+                start = max(0, size - int(m.group(2)))
+            if start > end or start >= size:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            code = 206
+        self.send_response(code)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Accept-Ranges", "bytes")
+        if code == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Cache-Control", "private, max-age=3600")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        left = end - start + 1
+        with open(path, "rb") as f:
+            f.seek(start)
+            while left > 0:
+                chunk = f.read(min(256 * 1024, left))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
         path = url.path
@@ -324,6 +369,22 @@ class Handler(BaseHTTPRequestHandler):
                 data["apk"] = os.path.isfile(APK)
                 data["links"] = bases()      # the app remembers these and uses whichever one answers
                 return self._send(200, json.dumps(data).encode(), "application/json", extra)
+            # Watching a finished video (still view-only: GET, with the key). ?q=full = the original file;
+            # otherwise a phone-size copy, which the PC makes the first time it's asked for.
+            full = urllib.parse.parse_qs(url.query).get("q", [""])[0] == "full"
+            if path.startswith("/api/video/"):
+                vid = path[len("/api/video/"):]
+                fn = _state.get("video")
+                info = fn(vid, full) if fn and re.fullmatch(r"[A-Za-z0-9_\-]{1,40}", vid) else None
+                if not info:
+                    return self._send(404, b'{"error": "That video isn\'t there any more."}', "application/json")
+                out = {k: v for k, v in info.items() if k != "path"}
+                out["ready"] = bool(info.get("path"))
+                if info.get("path"):
+                    out["mb"] = round(os.path.getsize(info["path"]) / 1e6)
+                return self._send(200, json.dumps(out).encode(), "application/json", extra)
+            if path.startswith("/video/"):
+                return self._video(path[len("/video/"):].rsplit(".", 1)[0], full)
             if path == "/app.apk" and os.path.isfile(APK):
                 with open(APK, "rb") as f:
                     return self._send(200, f.read(), "application/vnd.android.package-archive",
@@ -333,9 +394,13 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
 
-def start(status_fn):
-    """Start the phone server (if switched on). status_fn() returns what the page shows."""
+def start(status_fn, video_fn=None):
+    """Start the phone server (if switched on). status_fn() returns what the page shows;
+    video_fn(id, full) returns {"path": file} for a finished video, {"pct": n} while its phone-size copy is
+    being made, {"error": "..."} or None."""
     _state["status"] = status_fn
+    if video_fn:
+        _state["video"] = video_fn
     st = load_settings()
     if not st["enabled"] or _state["server"]:
         return

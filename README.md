@@ -167,6 +167,17 @@ is then reachable from the internet, but it is still view-only and only opens
 with your secret link, so don't share the code; **New link** cancels it.
 Switching **Reach from anywhere** off closes it again.
 
+**Watch the finished video on the phone.** A finished video has a **Watch**
+button on the phone page and in the app. It plays from this PC, so Studio has
+to be open. Finished videos are big (often 1 GB or more), so the first time
+you press Watch the PC makes a phone-size copy (720p, roughly a tenth of the
+size or less; about a minute for a 5-minute video) and the page shows how far
+that is. After that it starts at once. **Watch in full quality** plays the
+original file instead, which is best kept for Wi-Fi. Turn the phone sideways
+for a bigger picture. The copies live in `workspace\phone_copies` (the six
+newest are kept). A video is watchable while it is still listed in the
+cluster queue as Done, or for a few hours after it was made on this PC.
+
 **Open Studio when Windows starts** (also under the **Phone** pill) puts a
 Studio Server shortcut in your Windows Startup folder, so Studio comes back by
 itself after the PC restarts, for example after a Windows update. It opens
