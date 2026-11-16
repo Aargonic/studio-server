@@ -1141,6 +1141,9 @@ function cqRow(it) {
   if (it.state === "done") add("Open", "ghost", () => queueAction("open", it.id));
   if (it.state === "review") add("Look at the storyboard", "primary", () => openShotEditor(it.project_id, it.title));
   if (it.state === "done" && it.quality === "best") add("Edit shots", "ghost", () => openShotEditor(it.project_id, it.title));
+  if (it.state === "done" && it.quality === "best" && !it.steady) add("Make again with steady shots", "ghost", () => {
+    if (confirm("Make this video again with steady shots?\n\nThe same pictures are animated again on the cluster with the camera held still (about as long as the first time). The video as it is now is kept as final_video_before_steady.mp4 in the same folder.")) queueAction("steady", it.id);
+  });
   if (["failed", "cancelled"].includes(it.state)) add("Try again", "ghost", () => queueAction("retry", it.id));
   if (active) add("Cancel", "link", () => queueAction("cancel", it.id));
   else add("Remove", "link", () => queueAction("remove", it.id));

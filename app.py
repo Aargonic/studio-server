@@ -721,6 +721,8 @@ def api_cluster_queue_action(body):
             cluster_queue.cancel(iid)
         elif action == "retry":
             cluster_queue.retry(iid)
+        elif action == "steady":
+            cluster_queue.remake_steady(iid)
         elif action in ("approve", "redraw"):
             cluster_queue.review(iid, action == "approve")
         elif action == "remove":

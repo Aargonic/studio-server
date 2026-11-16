@@ -77,7 +77,10 @@ each one is also checked against its own first picture; one that still changed
 shape badly is replaced in the video by that first picture with the camera
 move (the log says how many). It takes the same time on the cluster. Switching
 it on or off for a video that is already made animates its shots again but
-keeps the same pictures. Presenter shots, diagrams and stock footage are not
+keeps the same pictures. A finished Best-quality video made without it has a
+**Make again with steady shots** button in the cluster queue: it does exactly
+that, and first keeps the video as it is now as
+`final_video_before_steady.mp4` next to the new one. Presenter shots, diagrams and stock footage are not
 affected. Tested on cartoon-style shots of objects and landscapes; if a shot
 with people walking looks odd (they have to end where they began), switch it
 off for that video.

@@ -19,6 +19,7 @@ the cluster keeps working and Studio carries on when it's opened again.
 import os
 import re
 import json
+import shutil
 import time
 import uuid
 import threading
@@ -188,6 +189,35 @@ def retry(item_id: str) -> dict:
         it.update(state="new", error=None, detail="Waiting to upload", progress=0.0, job_id=None, job_ids=[],
                   gpus_running=0, eta=None, bad_nodes=0, continues=0, running_since=None, final=None,
                   finish_job=None, updated=time.time())
+        _save(items_)
+    _wake.set()
+    _poke.set()
+    return it
+
+
+def remake_steady(item_id: str) -> dict:
+    """Makes a finished Best-quality video again with steady shots: the same pictures, animated again with the
+    camera held still. The video as it is now is kept next to the new one as final_video_before_steady.mp4."""
+    with LOCK:
+        items_ = _load()
+        it = next((x for x in items_ if x["id"] == item_id), None)
+        if not it:
+            raise ValueError("That video isn't in the queue any more.")
+        if it["state"] != "done" or it.get("quality") != "best" or not it.get("opts"):
+            raise ValueError("Only a finished Best-quality video can be made again with steady shots.")
+        if it.get("steady"):
+            raise ValueError("This video was already made with steady shots.")
+        if any(x["project_id"] == it["project_id"] and x["state"] in ACTIVE for x in items_):
+            raise ValueError("This video is already in the cluster queue.")
+        old = it.get("final")
+        if old and os.path.isfile(old):
+            keep = os.path.join(os.path.dirname(old), "final_video_before_steady" + os.path.splitext(old)[1])
+            if not os.path.isfile(keep):
+                shutil.copy2(old, keep)
+        it["opts"] = dict(it["opts"], steady="loop", storyboard=False)
+        it.update(state="new", steady=True, stage=None, error=None, detail="Waiting to upload", progress=0.0,
+                  job_id=None, job_ids=[], gpus_running=0, eta=None, bad_nodes=0, continues=0, running_since=None,
+                  final=None, finish_job=None, updated=time.time())
         _save(items_)
     _wake.set()
     _poke.set()
