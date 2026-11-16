@@ -1228,6 +1228,7 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
                 z.write(os.path.join(results, "run_log.txt"), "run_log.txt")
             z.writestr("studio_job.json", json.dumps({"project": settings.get("project"),
                                                        "pack_id": settings.get("pack_id"), "mode": "quality",
+                                                       "steady": settings.get("steady") or "",
                                                        "failed": failed}))
         os.replace(zpath + ".part", zpath)
         packed = True

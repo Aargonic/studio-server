@@ -91,7 +91,7 @@ def _make_pack(project_dir: str, opts: dict) -> dict:
                                               "stock": opts.get("mix_stock", False)},
                                              {"where": opts.get("presenter", "off"),
                                               "look": opts.get("presenter_look", "")},
-                                             opts.get("voice"), _takes(opts))
+                                             opts.get("voice"), _takes(opts), _steady(opts))
     return server_pack.make_pack(project_dir, opts["workflow_path"], opts["style"], opts["clip_frames"],
                                  opts.get("upscale", "off"), opts.get("smooth", True))
 
@@ -115,6 +115,12 @@ def _takes(opts: dict) -> int:
         return 1
 
 
+def _steady(opts: dict) -> str:
+    """Steady shots: "loop" (camera held still, clip ends on its first picture), "lock" or "" (off)."""
+    v = (opts or {}).get("steady")
+    return v if v in ("lock", "loop") else ("loop" if v is True else "")
+
+
 def _stop(it: dict) -> str:
     """Where this entry's cluster jobs stop: "stills" while its storyboard hasn't been approved."""
     return "stills" if it.get("stage") == "storyboard" else ""
@@ -134,6 +140,7 @@ def add(project_id: str, project_dir: str, title: str, opts: dict) -> dict:
           "quality": opts.get("quality", "standard"), "partition": partition, "gpus": _gpus(opts),
           "folder": info["folder"], "zip": info["zip"], "signature": info["signature"],
           "takes": _takes(opts) if opts.get("quality") == "best" else 1,
+          "steady": bool(_steady(opts)) and opts.get("quality") == "best",
           "stage": "storyboard" if opts.get("storyboard") and opts.get("quality") == "best" and not skip else None,
           "job_id": None, "state": "waiting" if skip else "new",
           "detail": "Clips already made - waiting to finish here" if skip else "Waiting to upload",

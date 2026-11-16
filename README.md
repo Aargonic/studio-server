@@ -65,6 +65,23 @@ the half hour or more its animation takes. Each round waits for a free GPU
 again. Approving is done in Studio on the PC; the phone page only shows that
 the video is waiting for you.
 
+**Steady shots (less warping)** (Best quality, in the Cluster box, on unless
+you switch it off). AI video bends things most when it moves the camera: rows
+of panels, roof tiles and windows slide, melt and regrow. With steady shots
+the AI is told to hold the camera still, and each clip has to end on the
+picture it started from, so it cannot wander away from it. The push-in, pan or
+tilt the planner asked for is then added on this PC as an exact, gentle crop
+of the finished clip, which cannot bend anything. Movement inside the picture
+(light, clouds, people) is gentler than without it. When the clips come back,
+each one is also checked against its own first picture; one that still changed
+shape badly is replaced in the video by that first picture with the camera
+move (the log says how many). It takes the same time on the cluster. Switching
+it on or off for a video that is already made animates its shots again but
+keeps the same pictures. Presenter shots, diagrams and stock footage are not
+affected. Tested on cartoon-style shots of objects and landscapes; if a shot
+with people walking looks odd (they have to end where they began), switch it
+off for that video.
+
 **Takes per shot** (Best quality, in the Cluster box: 1, 2 or 3). With 2 or 3,
 every AI shot is animated that many times from the same picture. The planner
 model then compares the takes two at a time, four frames of each side by side,

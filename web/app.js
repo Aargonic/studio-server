@@ -797,6 +797,7 @@ async function startGeneration() {
       gpus: Number($("#cl-gpus").value) || 1,
       takes: Number($("#cl-takes").value) || 1,
       storyboard: $("#cl-storyboard").checked,
+      steady: $("#cl-steady").checked,
       pexels_key: $("#gen-key").value.trim(),
     });
     if (r.queued) {
@@ -1045,6 +1046,7 @@ function applyClusterQuality() {
   $("#cl-presenter-row").hidden = !best;
   $("#cl-story-row").hidden = !best;
   $("#cl-takes-row").hidden = !best;
+  $("#cl-steady-row").hidden = !best;
   $("#cl-presenter-look-f").hidden = $("#cl-presenter").value === "off";
   $("#cl-mix-hint").textContent = "The planner uses animated diagrams for how-it-works moments"
     + (INFO.pexels_key_set ? ", and stock footage for everyday things"
@@ -1085,6 +1087,9 @@ function initClusterQuality() {
   const story = $("#cl-storyboard"), takes = $("#cl-takes");     // storyboard first / takes per shot, remembered
   story.checked = recall("studio.clStoryboard") === "1";
   story.addEventListener("change", () => store("studio.clStoryboard", story.checked ? "1" : "0"));
+  const steady = $("#cl-steady");                                 // steady shots: on unless you switched it off
+  steady.checked = recall("studio.clSteady") !== "0";
+  steady.addEventListener("change", () => store("studio.clSteady", steady.checked ? "1" : "0"));
   if (["1", "2", "3"].includes(recall("studio.clTakes"))) takes.value = recall("studio.clTakes");
   takes.addEventListener("change", () => store("studio.clTakes", takes.value));
   applyClusterQuality();
@@ -1185,7 +1190,7 @@ function cqLead(it) {
   box.querySelector(".cq-state").textContent = CQ_LABEL[it.state] || it.state;
   box.querySelector(".l-detail").textContent = it.state === "failed" && it.error ? `${it.detail}: ${it.error}` : it.detail;
   const meta = [etaText(it), it.job_id ? `Slurm job ${it.job_id}${it.gpus > 1 ? ` + ${it.gpus - 1} more` : ""}` : "",
-    it.gpus > 1 ? `${it.partition}, ${it.gpus} GPUs` : it.partition, it.takes > 1 ? `${it.takes} takes per shot` : "",
+    it.gpus > 1 ? `${it.partition}, ${it.gpus} GPUs` : it.partition, it.takes > 1 ? `${it.takes} takes per shot` : "", it.steady ? "steady shots" : "",
     `${it.scenes} scene${it.scenes === 1 ? "" : "s"}${it.shots ? `, ${it.shots} shots` : ""}`,
     phaseStart ? `this step: ${ago(phaseStart)}` : "", `added ${ago(it.added)} ago`].filter(Boolean);
   box.querySelector(".l-meta").textContent = meta.join(" · ");

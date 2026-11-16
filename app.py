@@ -1628,6 +1628,7 @@ def api_generate(body):
             "gpus": max(1, min(cluster.MAX_GPUS, int(body.get("gpus") or 1))),
             "takes": max(1, min(3, int(body.get("takes") or 1))) if quality == "best" else 1,
             "storyboard": bool(body.get("storyboard")) and quality == "best",
+            "steady": "loop" if body.get("steady") and quality == "best" else "",
             "sfx": sfx_level != "off", "sfx_level": sfx_level,
             "pixabay_key": (body.get("pixabay_key") or "").strip()}
     if auto_cluster:

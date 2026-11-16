@@ -37,6 +37,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p",
        "-r", str(FPS), "-video_track_timescale", "15360"]
 MAX_SLOWDOWN = 1.5
+STEADY = {}     # steady shots of the video being put together (media/_steady.json): their computed camera moves
 # The finished video gets a slower, higher-quality encode than the working pieces.
 # The bitrate cap keeps film grain (random every frame) from ballooning the file:
 # 25 Mbit/s at 1080p looks the same as 90+ and is still twice what YouTube asks for.
@@ -134,10 +135,25 @@ def scene_piece(i: int, media: str, length: float, out: str, cache_dir: str,
              "-t", t, *ENC, out])
         return
     ext = os.path.splitext(media)[1].lower()
+    # A steady shot: the AI held the camera still, the planned push-in / pan is added here as an exact crop
+    st = STEADY.get(os.path.splitext(os.path.basename(media))[0]) if ext in VIDEO_EXTS else None
+    cam = ""
+    if st:
+        import steady
+        cam = "," + steady.camera_filter(st.get("move") or "in", max(2, int(round(length * FPS))), W, H, FPS,
+                                         2 if W <= 1920 else 1)
+        if st.get("still"):         # failed the warp check: its first picture, with the camera move
+            os.makedirs(cache_dir, exist_ok=True)
+            still = os.path.join(cache_dir, f"_still_{i:03d}_{os.path.basename(media)}.png")
+            run(["-i", media, "-frames:v", "1", "-update", "1", still])
+            run(["-loop", "1", "-framerate", str(FPS), "-t", t, "-i", still, "-vf", _fit() + cam + ",setsar=1",
+                 "-an", *ENC, out])
+            os.remove(still)
+            return
     if ext in VIDEO_EXTS:
         clip, clip_len = smooth_clip(media, length, cache_dir, smooth)
         if clip_len + 0.05 >= length:
-            run(["-i", clip, "-t", t, "-vf", _fit(), "-an", *ENC, out])
+            run(["-i", clip, "-t", t, "-vf", _fit() + cam, "-an", *ENC, out])
         else:
             # Ping-pong: forwards, then backwards, repeated - no jump back to the start
             run(["-stream_loop", "-1", "-i", clip, "-filter_complex",
@@ -145,7 +161,7 @@ def scene_piece(i: int, media: str, length: float, out: str, cache_dir: str,
                  f"[r]reverse[b];[f][b]concat=n=2:v=1,{_fit()}[v]",
                  "-map", "[v]", "-an", *ENC, os.path.join(cache_dir, f"_pp_{i:03d}.mp4")])
             run(["-stream_loop", "-1", "-i", os.path.join(cache_dir, f"_pp_{i:03d}.mp4"),
-                 "-t", t, "-an", *ENC, out])
+                 "-t", t, *(["-vf", cam[1:]] if cam else []), "-an", *ENC, out])
             os.remove(os.path.join(cache_dir, f"_pp_{i:03d}.mp4"))
         return
     # A still photo: slow Ken Burns push-in (rendered big first so it isn't jittery)
@@ -315,6 +331,10 @@ def assemble(scene_durations: list, media_dir: str, narration_path: str,
     lengths = [(last[i] - base[i] + 2) / FPS for i in range(n)]      # +2 frames of margin
     pieces = [os.path.join(work, f"scene_{i:03d}.mp4") for i in range(n)]
 
+    import steady
+    STEADY.clear()
+    if not placeholder:
+        STEADY.update(steady.load(media_dir))
     speaking, lead_in = set(), {}
     try:     # presenter scenes (pc_shots.fill lists them) and when their words start
         with open(os.path.join(media_dir, "_presenter.json"), encoding="utf-8") as f:

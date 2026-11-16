@@ -480,6 +480,13 @@ def import_results(project_dir: str, zip_path: str, signature: str = None) -> di
                 with z.open(n) as src, open(dest, "wb") as dst:
                     shutil.copyfileobj(src, dst)
         fm.save_manifest(media, manifest)
+        # Steady shots: note each one's camera move, and which clips failed the warp check (see steady.py)
+        import steady as steady_
+        st = steady_.note(media, os.path.join(server_dir(project_dir), "plan"),
+                          [i for i in sorted(clips) if i < n_scenes], meta.get("steady") in ("lock", "loop"))
+        if st["stills"]:
+            print(f"[Steady] {st['stills']} of {st['shots']} clips changed shape too much - "
+                  f"the video shows their picture with a camera move instead", flush=True)
         if "run_log.txt" in names:
             with open(os.path.join(server_dir(project_dir), "run_log.txt"), "wb") as f:
                 f.write(z.read("run_log.txt"))

@@ -38,6 +38,11 @@ made on a Slurm GPU cluster, everything else is finished on this PC.
   (`cluster_queue.review`) re-send with or without the stop.
 - Takes (opt `takes` 1-3 → `settings["takes"]`): extra takes are `take/<stem>/<t>` pieces in `results/raw/takes/`,
   `judge_graph` (Qwen3.5 compares 4 frames of two takes, asked both ways round), `pick/<stem>` keeps the best (`<stem>.pick.json`).
+- Steady shots (opt `steady` → `settings["steady"]` = "loop"; "lock" also exists): `studio_quality` strips the
+  camera move from the motion prompt (`steady_motion`) and "loop" animates with `WanFirstLastFrameToVideo` (the still
+  at both ends). Results `studio_job.json` carries `steady`; `server_pack.import_results` → `steady.note` writes
+  `media/_steady.json` (per AI shot: camera move from the plan's motion, warp check `same_as_start` < `MIN_SAME`
+  → `still`); `assemble_video.scene_piece` adds the move as a zoompan crop (or shows the first frame for `still`).
 - `server_pack.py` — builds the per-project job zip (`projects\<p>\server\studio_<p>.zip`).
 - `server_files\` — what runs ON the cluster: `studio_job.sbatch`, `run_server.sh`,
   `studio_server_run.py` (ComfyUI runner, skips finished scenes), `studio_quality.py` ("Best" mode:
