@@ -208,7 +208,32 @@ def image_graph(prompt: str, seed: int, fast: bool, prefix: str) -> dict:
     return g
 
 
-def i2v_graph(image_name: str, prompt: str, seed: int, fast: bool, prefix: str, save: str = "mp4") -> dict:
+# Steady shots (settings["steady"]): the video model warps most when it has to move the camera - fine
+# repeated detail (rows of panels, roof tiles, windows) slides and regrows. So the camera is held still here
+# and only the things in the picture move; the PC adds the push-in or pan afterwards as an exact crop.
+#   "lock" - still camera.   "loop" - still camera, and the clip must also END on the picture it started
+#   from (first-and-last-frame), so it cannot drift further and further away from the still.
+STEADY_MODES = ("lock", "loop")
+STEADY_CAMERA = ("Static camera, locked-off tripod shot. The camera does not move at all: no zoom, no pan, no tilt, "
+                 "no push-in, no drift. The framing stays exactly the same and every object keeps its exact shape "
+                 "and place for the whole shot.")
+STEADY_NEG = "镜头移动，镜头推进，镜头拉远，变焦，摇镜头，画面抖动，物体变形，"       # camera moves, zoom, shake, warping
+_CAMERA_WORDS = re.compile(r"\b(camera|pans?|panning|tilts?|tilting|push(es|ing)?[- ]?(in|forward)|pull(s|ing)?[- ]?back|"
+                           r"zoom(s|ing)?|crane|dolly|aerial|tracking|handheld|tripod|orbit(s|ing)?|framing|focus)\b"
+                           r"|^(revealing|following|keeping|maintaining|creating|showing)\b", re.I)
+
+
+def steady_motion(motion: str) -> str:
+    """What moves IN the picture, with the planner's camera move taken out:
+    "Slow crane up revealing more panels while the sun slowly crests the horizon" -> "the sun slowly crests the horizon"."""
+    parts = re.split(r"[.;,]|\bwhile\b|\bas\b(?! if)", str(motion or ""))
+    parts = [re.sub(r"^(and|with)\s+", "", p.strip(), flags=re.I) for p in parts]
+    keep = [p for p in parts if len(p.split()) >= 2 and not _CAMERA_WORDS.search(p)]
+    return ", ".join(keep)[:300] or "light, air and small details move gently and naturally"
+
+
+def i2v_graph(image_name: str, prompt: str, seed: int, fast: bool, prefix: str, save: str = "mp4",
+              steady: str = "") -> dict:
     steps, cfg = (4, 1.0) if fast else (20, 3.5)
     g = {
         "30": {"class_type": "LoadImage", "inputs": {"image": image_name}},
@@ -216,7 +241,8 @@ def i2v_graph(image_name: str, prompt: str, seed: int, fast: bool, prefix: str, 
         "32": {"class_type": "UNETLoader", "inputs": {"unet_name": M["i2v_low"], "weight_dtype": "default"}},
         "37": {"class_type": "CLIPLoader", "inputs": {"clip_name": M["wan_clip"], "type": "wan", "device": "default"}},
         "38": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["37", 0], "text": prompt}},
-        "39": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["37", 0], "text": WAN_NEG}},
+        "39": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["37", 0],
+                                                          "text": (STEADY_NEG if steady else "") + WAN_NEG}},
         "40": {"class_type": "VAELoader", "inputs": {"vae_name": M["wan_vae"]}},
         "41": {"class_type": "WanImageToVideo",
                "inputs": {"positive": ["38", 0], "negative": ["39", 0], "vae": ["40", 0],
@@ -224,6 +250,9 @@ def i2v_graph(image_name: str, prompt: str, seed: int, fast: bool, prefix: str, 
                           "start_image": ["30", 0]}},
         "44": {"class_type": "VAEDecode", "inputs": {"samples": ["43", 0], "vae": ["40", 0]}},
     }
+    if steady == "loop":         # the same picture at both ends
+        g["41"] = {"class_type": "WanFirstLastFrameToVideo",
+                   "inputs": dict(g["41"]["inputs"], end_image=["30", 0])}
     hi, lo = ["31", 0], ["32", 0]
     if fast:
         g["33"] = {"class_type": "LoraLoaderModelOnly",
@@ -469,6 +498,7 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
     except (TypeError, ValueError):
         takes = 1
     only_stills = (os.environ.get("STUDIO_STOP") or "").strip() == "stills"     # storyboard first
+    steady = settings.get("steady") if settings.get("steady") in STEADY_MODES else ""
     takes_dir = os.path.join(results, "raw", "takes")
     for d in ("plan", "stills", "raw", os.path.join("raw", "takes")):
         os.makedirs(os.path.join(results, d), exist_ok=True)
@@ -894,8 +924,13 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
 
                 # An AI shot: animated once, or `takes` times with different seeds (the best one is kept below).
                 # Take 1 is the same clip a one-take video gets, so adding takes later redoes nothing.
-                motion = f"{shot.get('motion', '')} {shot['image'][:400]}".strip()
-                hv = _h(hs, motion, fast, M["i2v_high"])
+                if steady:
+                    motion = f"{STEADY_CAMERA} Only this moves, gently: {steady_motion(shot.get('motion'))}. " \
+                             f"{shot['image'][:400]}".strip()
+                    hv = _h(hs, motion, fast, M["i2v_high"], "steady", steady)
+                else:
+                    motion = f"{shot.get('motion', '')} {shot['image'][:400]}".strip()
+                    hv = _h(hs, motion, fast, M["i2v_high"])
                 got, pending = {}, False
                 for t in range(takes):
                     key = k_r if t == 0 else f"take/{stem}/{t}"
@@ -924,7 +959,7 @@ def _run(server, settings, results, timeout, log, team, made) -> int:
                             seed = _seed("vid", hv) if t == 0 else _seed("vid", hv, "take", t)
                             for save in ("mp4", "webm"):
                                 out, err = R.run_prompt(server, i2v_graph(name, motion, seed, fast,
-                                                                          f"studio_q/{name_}", save), timeout)
+                                                                          f"studio_q/{name_}", save, steady), timeout)
                                 if out:
                                     path = R.fetch_output(server, out, os.path.join(folder_, name_), R.VIDEO_EXTS)
                                     break

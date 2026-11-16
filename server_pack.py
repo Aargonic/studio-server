@@ -202,7 +202,8 @@ def _presenter_audio(project_dir: str, scenes: list, voice: str) -> dict:
 
 def make_quality_pack(project_dir: str, style: str, upscale: str = "best", smooth: bool = True,
                       speed: str = "full", sfx: bool = True, resolution: str = "1080p",
-                      mix: dict = None, presenter: dict = None, voice: str = None, takes: int = 1) -> dict:
+                      mix: dict = None, presenter: dict = None, voice: str = None, takes: int = 1,
+                      steady: str = "") -> dict:
     """Job zip for the cluster's "Best quality" pipeline (see server_files/studio_quality.py):
     the scene texts go in, the cluster plans, draws, animates, upscales and adds sound."""
     import math
@@ -235,6 +236,8 @@ def make_quality_pack(project_dir: str, style: str, upscale: str = "best", smoot
                 "clip_frames": 81, "fps": 16, "scenes": scenes}
     if int(takes or 1) > 1:             # each AI shot animated 2 or 3 times, the best one kept
         settings["takes"] = max(1, min(3, int(takes)))
+    if steady in ("lock", "loop"):      # steady shots: the AI holds the camera still (see studio_quality.py)
+        settings["steady"] = steady
     if mix and any(mix.values()):       # diagrams / stock shots allowed (left out otherwise: same job as before)
         settings["mix"] = {k: bool(v) for k, v in mix.items()}
     import shot_edits
