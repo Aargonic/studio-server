@@ -105,22 +105,22 @@ def _frames(src: str) -> tuple:
 
 
 def camera_filter(move: str, frames: int, width: int, height: int, fps: float, big: int = 2) -> str:
-    """The ffmpeg filter for one move over `frames` frames. The clip is enlarged first (`big` times) so the
-    crop glides instead of stepping from pixel to pixel."""
+    """The ffmpeg filter for one move over `frames` frames. The picture window is placed with sub-pixel
+    precision (perspective, cubic), so it glides: zoompan rounds every frame to whole pixels, which made the
+    moves tremble. The output has the size of the input. (`width`, `height`, `fps`, `big`: kept for callers.)"""
     n = max(2, frames)
-    p = f"(1-cos(PI*on/{n - 1}))/2"                 # 0 -> 1, easing in and out
-    cx, cy = "(iw-iw/zoom)/2", "(ih-ih/zoom)/2"
-    z, x, y = f"{ZOOM}", cx, cy
-    if move == "in":
-        z = f"1+{ZOOM - 1:.3f}*{p}"
-    elif move == "out":
-        z = f"{ZOOM}-{ZOOM - 1:.3f}*{p}"
-    elif move in ("left", "right"):
-        x = f"(iw-iw/zoom)*{p if move == 'right' else f'(1-{p})'}"
+    p = f"(1-cos(PI*in/{n - 1}))/2"                 # 0 -> 1, easing in and out
+    z = {"in": f"(1+{ZOOM - 1:.3f}*{p})", "out": f"({ZOOM}-{ZOOM - 1:.3f}*{p})"}.get(move, f"{ZOOM}")
+    w, h = f"(W/{z})", f"(H/{z})"                    # the window of the picture that fills the frame
+    x, y = f"((W-{w})/2)", f"((H-{h})/2)"
+    if move in ("left", "right"):
+        x = f"((W-{w})*{p if move == 'right' else f'(1-{p})'})"
     elif move in ("up", "down"):
-        y = f"(ih-ih/zoom)*{p if move == 'down' else f'(1-{p})'}"
-    return (f"scale={width * big}:{height * big}:flags=lanczos,"
-            f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={width}x{height}:fps={fps:g}")
+        y = f"((H-{h})*{p if move == 'down' else f'(1-{p})'})"
+    corners = {"x0": x, "y0": y, "x1": f"({x}+{w})", "y1": y,
+               "x2": x, "y2": f"({y}+{h})", "x3": f"({x}+{w})", "y3": f"({y}+{h})"}
+    return ("perspective=" + ":".join(f"{k}='{v}'" for k, v in corners.items())
+            + ":interpolation=cubic:sense=source:eval=frame")
 
 
 def add_camera(src: str, dst: str, move: str, enc: list = None):
