@@ -30,3 +30,4 @@ presenter.webp
 
 # Benchmark runs (job zips and downloaded results)
 bench/runs/
+bench/refs/
