@@ -107,15 +107,17 @@ def smooth_clip(src: str, need: float, cache_dir: str, smooth: bool = True) -> t
     factor = round(factor * 20) / 20       # steps of 0.05, so the cache gets reused
     os.makedirs(cache_dir, exist_ok=True)
     stem = os.path.splitext(os.path.basename(src))[0]
-    tag = f"{int(os.path.getmtime(src))}_{factor:.2f}_{'s' if smooth else 'p'}"
+    tag = f"{int(os.path.getmtime(src))}_{factor:.2f}_{'s' if smooth else 'p'}b"
     out = os.path.join(cache_dir, f"{stem}_{tag}.mp4")
     if not os.path.isfile(out):
         for old in glob.glob(os.path.join(cache_dir, f"{stem}_*.mp4")):
             os.remove(old)
-        # Already fluid (e.g. 48 fps from FILM, even slowed 1.5x): a plain
-        # frame-rate change is enough, and much faster than minterpolate
+        # Already fluid (e.g. 48 fps from FILM, even slowed 1.5x): a plain frame-rate change is enough, and
+        # much faster than minterpolate. Neighbouring frames are blended rather than dropped: dropping 48 -> 30
+        # keeps 1, then 2, then 1 frames... so motion in the clip moves in uneven steps (measured on all 61 Solar
+        # clips: the most trembly shot 0.13 -> 0.09 px, average -21%).
         fluid = fps_of(src) / factor >= FPS - 1
-        vf = f"setpts={factor:.3f}*PTS," + (SMOOTH_FILTER if smooth and not fluid else f"fps={FPS}")
+        vf = f"setpts={factor:.3f}*PTS," + (SMOOTH_FILTER if smooth and not fluid else f"framerate=fps={FPS}")
         part = out[:-4] + ".part.mp4"       # a stopped run can't leave a broken cache file
         try:
             run(["-i", src, "-an", "-vf", vf, *ENC, part])

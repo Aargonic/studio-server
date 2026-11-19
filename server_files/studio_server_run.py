@@ -232,8 +232,8 @@ def main():
     os.makedirs(raw_dir, exist_ok=True)
     LOG = open(os.path.join(results, "run_log.txt"), "a", encoding="utf-8")
 
-    log(f"Studio job: {settings.get('project', '')} - {len(settings['scenes'])} scene(s), "
-        f"workflow {settings.get('workflow')}")
+    log(f"Studio job: {settings.get('project', '')} - {len(settings.get('scenes') or [])} scene(s), "
+        f"workflow {settings.get('workflow') or settings.get('mode')}")
     if not wait_for_comfyui(server, 900):
         log(f"ERROR: ComfyUI isn't answering at {server}.")
         return 1
@@ -247,6 +247,9 @@ def main():
             "up the video (any other GPUs on it carry on).")
         return 4
 
+    if settings.get("mode") == "bench":         # fixed-prompt test runs (bench/ on the PC)
+        import style_bench
+        return style_bench.run(server, settings, results, args.timeout, log)
     if settings.get("mode") == "quality":
         import studio_quality
         return studio_quality.run(server, settings, results, args.timeout, log)

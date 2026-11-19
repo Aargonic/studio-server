@@ -27,3 +27,6 @@ presenter.png
 presenter.jpg
 presenter.jpeg
 presenter.webp
+
+# Benchmark runs (job zips and downloaded results)
+bench/runs/

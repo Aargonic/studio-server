@@ -42,7 +42,13 @@ made on a Slurm GPU cluster, everything else is finished on this PC.
   camera move from the motion prompt (`steady_motion`) and "loop" animates with `WanFirstLastFrameToVideo` (the still
   at both ends). Results `studio_job.json` carries `steady`; `server_pack.import_results` → `steady.note` writes
   `media/_steady.json` (per AI shot: camera move from the plan's motion, warp check `same_as_start` < `MIN_SAME`
-  → `still`); `assemble_video.scene_piece` adds the move as a zoompan crop (or shows the first frame for `still`).
+  → `still`); `assemble_video.scene_piece` adds the move as a sub-pixel `perspective` crop (`steady.camera_filter`;
+  zoompan rounded to whole pixels and trembled) or shows the first frame for `still`. `smooth_clip` blends
+  48 -> 30 fps (`framerate`) instead of dropping frames, which made motion inside a clip step unevenly.
+- `bench\` — fixed-prompt tests (style test, steady test): `styles_spec.json` (what each style must / must not
+  look like), `shots.json` (12 fixed shots incl. face, hands, macro, landscape, sign, fast motion), `make_jobs.py`
+  builds `runs\<run>\` (gitignored) with two job zips run by `server_files\style_bench.py` (settings `mode: bench`:
+  an exact task list of stills / clips / Qwen judgements with fixed seeds, claims shared by several GPU jobs).
 - `server_pack.py` — builds the per-project job zip (`projects\<p>\server\studio_<p>.zip`).
 - `server_files\` — what runs ON the cluster: `studio_job.sbatch`, `run_server.sh`,
   `studio_server_run.py` (ComfyUI runner, skips finished scenes), `studio_quality.py` ("Best" mode:
