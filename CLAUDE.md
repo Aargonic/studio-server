@@ -3,7 +3,7 @@
 AI video pipeline (script → Kokoro voice → AI clips → music/text → final mp4) with a
 point-and-click front end ("Studio"). This folder is the **server copy**: AI clips are
 made on a Slurm GPU cluster, everything else is finished on this PC.
-`README.md` is the user-facing manual — keep it in sync when behaviour changes.
+`docs/USER-GUIDE.md` is the user-facing manual (`README.md` is the project overview) — keep it in sync when behaviour changes.
 
 ## Layout
 - `studio_app.py` opens the desktop window (pywebview/Edge) around `app.py` (HTTP server, port 7880, all API routes).
