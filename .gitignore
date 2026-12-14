@@ -4,7 +4,9 @@ workspace/
 music/
 saved/
 
-# Cluster login key and live state (cluster.json, connect_once.bat are kept)
+# Cluster login key, your own cluster settings and live state
+cluster/cluster.json
+cluster/connect_once.bat
 cluster/id_ed25519
 cluster/id_ed25519.pub
 cluster/known_hosts

@@ -1,0 +1,7 @@
+{
+ "host": "cluster.example.edu",
+ "user": "your-username",
+ "port": 22,
+ "partition": "bigbatch",
+ "verified": false
+}
